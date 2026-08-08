@@ -1,0 +1,56 @@
+# Databricks Asset Bundle for ferry_lakehouse.
+# Docs: https://docs.databricks.com/dev-tools/bundles/
+#
+# Dev:  per-user sandbox — medallion schemas prefixed with your username.
+# Prod: shared, clean-named schemas.
+# Host is taken from the CLI profile (~/.databrickscfg), not hardcoded,
+# so the same bundle can deploy to any workspace the active profile points at.
+bundle:
+  name: ferry_lakehouse
+  uuid: 66da5d55-d9fb-431e-9872-4e42493fa5c9
+
+include:
+  - resources/*.yml
+
+artifacts:
+  python_artifact:
+    type: whl
+    build: uv build --wheel
+
+# Assigned per-target below. Notebooks/pipelines read these instead of
+# hardcoding catalog/schema names, so dev and prod stay isolated.
+variables:
+  catalog:
+    description: Unity Catalog catalog
+  bronze_schema:
+    description: Bronze schema (raw AIS ingest)
+  silver_schema:
+    description: Silver schema (cleaned positions, terminals, catchment)
+  gold_schema:
+    description: Gold schema (sessionized trips, enriched)
+
+targets:
+  dev:
+    # 'mode: development' prefixes deployed resources with '[dev your_name]'
+    # and pauses schedules/triggers by default.
+    # https://docs.databricks.com/dev-tools/bundles/deployment-modes.html
+    mode: development
+    default: true
+    variables:
+      catalog: ferrylakehouse
+      bronze_schema: ${workspace.current_user.short_name}_bronze
+      silver_schema: ${workspace.current_user.short_name}_silver
+      gold_schema: ${workspace.current_user.short_name}_gold
+
+  prod:
+    mode: production
+    workspace:
+      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+    variables:
+      catalog: ferrylakehouse
+      bronze_schema: bronze
+      silver_schema: silver
+      gold_schema: gold
+    permissions:
+      - user_name: ${workspace.current_user.userName}
+        level: CAN_MANAGE
