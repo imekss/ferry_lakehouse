@@ -1,10 +1,15 @@
-# Bronze AIS backfill — bulk load of NOAA's daily AIS archive into bronze.
+# NOAA AIS backfill — bulk load of NOAA's daily AIS archive into bronze.
 #
 # Deliberately NOT a DLT pipeline and deliberately NOT scheduled.
 #
-# Why not DLT: this is a bulk load over a date range, not a continuously
-# maintained dataset. It downloads .zst archives over HTTP, decompresses them to
-# a volume, and appends once. There is no incremental state for DLT to manage.
+# This is about THIS source, not about the bronze layer. Bronze is not
+# inherently one-shot: a future streaming or incrementally-arriving source
+# belongs in a bronze DLT pipeline. The NOAA archive is a fixed historical
+# corpus, so loading it is a one-off over a chosen date range.
+#
+# Why not DLT: a bulk load over a date range is not a continuously maintained
+# dataset. It downloads .zst archives over HTTP, decompresses them to a volume,
+# and appends once. There is no incremental state for DLT to manage.
 #
 # Why no trigger: the notebook appends. A schedule would re-download the same
 # date range and duplicate every row. Run it by hand, for the range you want:

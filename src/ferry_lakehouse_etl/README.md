@@ -1,13 +1,18 @@
 # ferry_lakehouse_etl
 
-The DLT (Lakeflow Declarative) pipeline: **silver and gold only**.
+The DLT (Lakeflow Declarative) pipeline. Today: **silver and gold**.
 
-Bronze is not here. Raw AIS ingest is a bulk HTTP download, which is not a
-declaratively maintained dataset — it lives in `src/backfill/` and runs as the
-`bronze_ais_backfill` job. This pipeline only reads what bronze already landed.
+The NOAA AIS archive is not here. It is a fixed historical corpus loaded by a
+bulk HTTP download, which is not a declaratively maintained dataset — it lives
+in `src/backfill/` and runs as the `bronze_ais_backfill` job.
+
+That is a property of that one source, not of the bronze layer. A source that
+arrives continuously belongs here, as a `transformations/1_bronze/` dataset
+using Auto Loader.
 
 ## Layout
 
+- `transformations/1_bronze/`: continuously-arriving raw sources (none yet).
 - `transformations/2_silver/`: cleaned positions, terminals, catchment areas.
 - `transformations/3_gold/`: sessionized trips, enriched for analytics.
 

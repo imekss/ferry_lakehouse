@@ -1,8 +1,13 @@
 # Transformation pipeline — silver and gold, derived from bronze.
 #
-# Bronze is NOT part of this pipeline. It is produced by the bronze_ais_backfill
-# job (see bronze_backfill.job.yml), because a bulk HTTP download is not a
-# declaratively maintained dataset. This pipeline only reads what bronze landed.
+# Today this pipeline contains no bronze datasets, because the only bronze
+# source so far is the NOAA AIS archive — a fixed historical corpus loaded once
+# by the bronze_ais_backfill job (see bronze_ais_backfill.job.yml). A bulk HTTP
+# download is not a declaratively maintained dataset.
+#
+# That is a fact about that source, not a rule about the layer. A future bronze
+# source that arrives continuously (a live AIS feed, an incremental drop) would
+# belong here as a transformations/1_bronze/ dataset using Auto Loader.
 #
 # One pipeline spans BOTH silver and gold rather than one pipeline per layer.
 # Default publishing mode resolves three-tier identifiers, so a transformation

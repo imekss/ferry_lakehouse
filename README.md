@@ -24,12 +24,17 @@ same way to dev and prod.
 
 ### Ingest vs. transform
 
-Bronze and silver/gold are deployed as **different kinds of resource**, on purpose:
+Resources are chosen per source, by how the data actually arrives:
 
 | | Resource | Trigger | Why |
 |---|---|---|---|
-| Bronze ingest | `bronze_ais_backfill` **job** | Manual only | A bulk HTTP download over a date range. No incremental state for DLT to manage, and it *appends* — a schedule would duplicate rows on re-run. |
+| NOAA AIS archive → bronze | `bronze_ais_backfill` **job** | Manual only | A bulk HTTP download over a date range. No incremental state for DLT to manage, and it *appends* — a schedule would duplicate rows on re-run. |
 | Silver + gold | `ferry_lakehouse_etl` **DLT pipeline** | On demand / scheduled | Declaratively re-derived every run. DLT gives lineage, expectations, and incremental refresh for free. |
+
+The bronze **layer** is not inherently one-shot — the NOAA archive just happens
+to be a fixed historical corpus. A source that arrives continuously (a live AIS
+feed, an incremental drop) would be a `transformations/1_bronze/` dataset in the
+pipeline, using Auto Loader.
 
 Silver and gold share **one** pipeline rather than one per layer. Transformations
 name their tables fully-qualified (`config.catalog.gold("...")`), which default
