@@ -20,12 +20,16 @@ dev = [
     "ipykernel",
 ]
 
-[project.scripts]
-main = "ferry_lakehouse.main:main"
-
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.ruff]
 line-length = 120
+
+[tool.ruff.lint.per-file-ignores]
+# Databricks injects `spark` and `dbutils` into notebooks and DLT source files
+# at runtime, so they are never imported. See .vscode/__builtins__.pyi for the
+# stubs that give editors the same knowledge.
+"src/backfill/*.ipynb" = ["F821"]
+"src/ferry_lakehouse_etl/transformations/**" = ["F821"]

@@ -18,22 +18,44 @@ same way to dev and prod.
 
 - **Dev** deploys to a per-user sandbox — schemas are prefixed with your Databricks username so
   multiple developers can work without colliding.
-- **Prod** deploys to shared, cleanly-named schemas (`bronze` / `silver` / `gold`) and runs on a
-  daily schedule (see `resources/sample_job.job.yml`).
+- **Prod** deploys to shared, cleanly-named schemas (`bronze` / `silver` / `gold`).
 - The target workspace is taken from your active Databricks CLI profile (`~/.databrickscfg`),
   not hardcoded, so the same bundle can deploy anywhere.
+
+### Ingest vs. transform
+
+Bronze and silver/gold are deployed as **different kinds of resource**, on purpose:
+
+| | Resource | Trigger | Why |
+|---|---|---|---|
+| Bronze ingest | `bronze_ais_backfill` **job** | Manual only | A bulk HTTP download over a date range. No incremental state for DLT to manage, and it *appends* — a schedule would duplicate rows on re-run. |
+| Silver + gold | `ferry_lakehouse_etl` **DLT pipeline** | On demand / scheduled | Declaratively re-derived every run. DLT gives lineage, expectations, and incremental refresh for free. |
+
+Silver and gold share **one** pipeline rather than one per layer. Transformations
+name their tables fully-qualified (`config.catalog.gold("...")`), which default
+publishing mode resolves across schemas — so both layers keep their own schema
+while DLT still resolves the silver → gold dependency as a single graph.
+
+### Never hardcode a schema
+
+`src/ferry_lakehouse/config/settings.py` is the single source of catalog/schema
+names. Its defaults are the **prod** names, so a forgotten parameter fails on
+permissions instead of quietly reading or writing someone's dev sandbox. Jobs
+supply overrides as widgets, pipelines through their `configuration:` block;
+both land in `config.override(...)`.
 
 ## Project layout
 
 - `src/ferry_lakehouse/`: Shared Python code usable by jobs and pipelines.
-- `src/ferry_lakehouse_etl/`: The DLT pipeline itself.
-  - `transformations/1_bronze/`: Raw AIS ingestion.
+  - `config/settings.py`: Catalog, schema, volume, and ingest configuration.
+- `src/backfill/`: Bulk-load notebooks run as jobs, not as pipeline source.
+  - `bronze_ingest_ais_raw.ipynb`: NOAA AIS archive → bronze.
+- `src/ferry_lakehouse_etl/`: The DLT pipeline (silver + gold only).
   - `transformations/2_silver/`: Cleaned positions/ports (e.g. `silver_ports_wsf.py`).
   - `transformations/3_gold/`: Enriched, sessionized trip data.
-  - `explorations/`: Ad-hoc notebooks for exploring the data.
 - `resources/`: Bundle resource definitions (pipeline, job).
-- `tests/`: Unit tests for the shared Python code.
-- `fixtures/`: Sample/test datasets.
+- `tests/unit/`: Pure-Python tests. No Spark, run offline.
+- `tests/integration/`: Tests needing a live workspace via Databricks Connect.
 
 ## Getting started
 
@@ -75,19 +97,27 @@ with this project. It's also possible to interact with it directly using the CLI
     ```
     databricks bundle deploy --target prod
     ```
-    Prod includes a job that runs the pipeline daily (`resources/sample_job.job.yml`). The
-    schedule is paused automatically in dev mode.
 
-4. Run a job or pipeline:
+4. Load bronze. Run this once for the date range you want — it appends, so
+   re-running the same range duplicates rows:
     ```
-    databricks bundle run
+    databricks bundle run bronze_ais_backfill --params start_date=2021-01-01,end_date=2021-01-31
     ```
-    To run a single transformation:
+
+5. Build silver and gold from what bronze landed:
+    ```
+    databricks bundle run ferry_lakehouse_etl
+    ```
+    To rebuild a single transformation:
     ```
     databricks bundle run ferry_lakehouse_etl --refresh <transformation_name>
     ```
 
-5. Run tests locally:
+6. Run tests locally. Unit tests need no workspace connection:
     ```
-    uv run pytest
+    uv run pytest tests/unit
+    ```
+    Integration tests use Databricks Connect and do need one:
+    ```
+    uv run pytest tests/integration
     ```

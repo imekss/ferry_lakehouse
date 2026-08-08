@@ -1,20 +1,56 @@
-# ferry_lakehouse
+# ferry_lakehouse_etl
 
-This folder defines all source code for the ferry_lakehouse pipeline:
+The DLT (Lakeflow Declarative) pipeline: **silver and gold only**.
 
-- `explorations/`: Ad-hoc notebooks used to explore the data processed by this pipeline.
-- `transformations/`: All dataset definitions and transformations.
-- `utilities/` (optional): Utility functions and Python modules used in this pipeline.
-- `data_sources/` (optional): View definitions describing the source data for this pipeline.
+Bronze is not here. Raw AIS ingest is a bulk HTTP download, which is not a
+declaratively maintained dataset — it lives in `src/backfill/` and runs as the
+`bronze_ais_backfill` job. This pipeline only reads what bronze already landed.
 
-## Getting Started
+## Layout
 
-To get started, go to the `transformations` folder -- most of the relevant source code lives there:
+- `transformations/2_silver/`: cleaned positions, terminals, catchment areas.
+- `transformations/3_gold/`: sessionized trips, enriched for analytics.
 
-* By convention, every dataset under `transformations` is in a separate file.
-* Take a look at the sample called "sample_trips_ferry_lakehouse.py" to get familiar with the syntax.
-  Read more about the syntax at https://docs.databricks.com/dlt/python-ref.html.
-* If you're using the workspace UI, use `Run file` to run and preview a single transformation.
-* If you're using the CLI, use `databricks bundle run ferry_lakehouse_etl --refresh sample_trips_ferry_lakehouse` to run a single transformation.
+By convention every dataset is a separate file.
 
-For more tutorials and reference material, see https://docs.databricks.com/dlt.
+## Writing a transformation
+
+Catalog and schema come from the pipeline's `configuration:` block (set per
+target in `databricks.yml`). `dbutils.widgets` does **not** exist inside DLT —
+read the Spark conf instead, and always name tables through the config object:
+
+```python
+from pyspark import pipelines as dp
+from ferry_lakehouse.config.settings import config
+
+config = config.override(
+    catalog=spark.conf.get("catalog", ""),
+    silver_schema=spark.conf.get("silver_schema", ""),
+    gold_schema=spark.conf.get("gold_schema", ""),
+)
+
+@dp.table(name=config.catalog.gold("gold_ferry_trips"))
+def gold_ferry_trips():
+    return spark.read.table(config.catalog.silver("silver_ports_wsf"))
+```
+
+The fully-qualified `name=` is what lets one pipeline write to both the silver
+and the gold schema. A bare table name falls back to the pipeline's `schema:`
+setting, which would put gold tables in the silver schema.
+
+Never hardcode a catalog or schema string. That is what leaks dev data into
+prod, and vice versa.
+
+## Running
+
+```bash
+databricks bundle run ferry_lakehouse_etl -t dev
+```
+
+A single dataset:
+
+```bash
+databricks bundle run ferry_lakehouse_etl --refresh silver_ports_wsf -t dev
+```
+
+Reference: https://docs.databricks.com/dlt
