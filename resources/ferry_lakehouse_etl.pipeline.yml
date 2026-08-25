@@ -1,13 +1,44 @@
-# The main pipeline for ferry_lakehouse
+# Transformation pipeline — silver and gold, derived from bronze.
+#
+# Today this pipeline contains no bronze datasets, because the only bronze
+# source so far is the NOAA AIS archive — a fixed historical corpus loaded once
+# by the bronze_ais_backfill job (see bronze_ais_backfill.job.yml). A bulk HTTP
+# download is not a declaratively maintained dataset.
+#
+# That is a fact about that source, not a rule about the layer. A future bronze
+# source that arrives continuously (a live AIS feed, an incremental drop) would
+# belong here as a transformations/1_bronze/ dataset using Auto Loader.
+#
+# One pipeline spans BOTH silver and gold rather than one pipeline per layer.
+# Default publishing mode resolves three-tier identifiers, so a transformation
+# declaring @dp.table(name=config.catalog.gold("...")) writes to the gold schema
+# regardless of the pipeline's own `schema:` default. Keeping silver and gold in
+# a single pipeline means DLT resolves the silver -> gold dependency itself and
+# refreshes them as one graph; splitting them would lose that and force manual
+# task ordering in a job.
+#
+# Run:  databricks bundle run ferry_lakehouse_etl -t dev
+# One dataset only:
+#       databricks bundle run ferry_lakehouse_etl --refresh silver_ports_wsf -t dev
 
 resources:
   pipelines:
     ferry_lakehouse_etl:
       name: ferry_lakehouse_etl
       catalog: ${var.catalog}
-      schema: ${var.bronze_schema}
+      # Fallback target for any dataset that does not fully qualify itself.
+      schema: ${var.silver_schema}
       serverless: true
       root_path: "../src/ferry_lakehouse_etl"
+
+      # Pipeline-level variables, readable in transformations via
+      # spark.conf.get(...). This is the DLT equivalent of job parameters —
+      # dbutils.widgets does not exist inside a pipeline.
+      configuration:
+        catalog: ${var.catalog}
+        bronze_schema: ${var.bronze_schema}
+        silver_schema: ${var.silver_schema}
+        gold_schema: ${var.gold_schema}
 
       libraries:
         - glob:
@@ -15,6 +46,6 @@ resources:
 
       environment:
         dependencies:
-          # We include every dependency defined by pyproject.toml by defining an editable environment
-          # that points to the folder where pyproject.toml is deployed.
+          # Editable install of the ferry_lakehouse package, so transformations
+          # can `from ferry_lakehouse.config.settings import config`.
           - --editable ${workspace.file_path}

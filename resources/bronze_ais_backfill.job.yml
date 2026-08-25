@@ -1,0 +1,63 @@
+# NOAA AIS backfill — bulk load of NOAA's daily AIS archive into bronze.
+#
+# Deliberately NOT a DLT pipeline and deliberately NOT scheduled.
+#
+# This is about THIS source, not about the bronze layer. Bronze is not
+# inherently one-shot: a future streaming or incrementally-arriving source
+# belongs in a bronze DLT pipeline. The NOAA archive is a fixed historical
+# corpus, so loading it is a one-off over a chosen date range.
+#
+# Why not DLT: a bulk load over a date range is not a continuously maintained
+# dataset. It downloads .zst archives over HTTP, decompresses them to a volume,
+# and appends once. There is no incremental state for DLT to manage.
+#
+# Why no trigger: the notebook appends. A schedule would re-download the same
+# date range and duplicate every row. Run it by hand, for the range you want:
+#
+#   databricks bundle run bronze_ais_backfill -t dev
+#
+# Override the range at run time:
+#
+#   databricks bundle run bronze_ais_backfill -t dev \
+#     --params start_date=2021-01-01,end_date=2021-01-31
+#
+# Job parameters are surfaced to the notebook as widgets automatically, so the
+# notebook reads them with dbutils.widgets.get(...) and feeds them to
+# ferry_lakehouse.config.settings.config.override(...).
+
+resources:
+  jobs:
+    bronze_ais_backfill:
+      name: bronze_ais_backfill
+      description: One-off bulk load of NOAA AIS archives into the bronze schema.
+
+      # No `trigger:` block — manual invocation only. See note above.
+
+      parameters:
+        - name: catalog
+          default: ${var.catalog}
+        - name: bronze_schema
+          default: ${var.bronze_schema}
+        - name: start_date
+          default: "2021-01-01"
+        - name: end_date
+          default: "2021-01-01"
+
+      tasks:
+        - task_key: ingest_ais_raw
+          notebook_task:
+            notebook_path: ../src/backfill/bronze_ingest_ais_raw.ipynb
+          environment_key: default
+
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"
+            dependencies:
+              # The project wheel, so the notebook can import
+              # ferry_lakehouse.config.settings instead of hardcoding schemas.
+              - ../dist/*.whl
+              # Decompresses NOAA's .zst archives. Declared here rather than
+              # via %pip install so the environment is reproducible and the
+              # notebook does not need a Python restart mid-run.
+              - zstandard
