@@ -9,9 +9,9 @@ Usage:
     from ferry_lakehouse.config.settings import config
 
     # Get a fully-qualified table name
-    bronze_table = config.catalog.bronze("bronze_ais_ferry_passenger")
-    # Dev:  "ferrylakehouse.dgn_ousmane_bronze.bronze_ais_ferry_passenger"
-    # Prod: "ferrylakehouse.bronze.bronze_ais_ferry_passenger"
+    bronze_table = config.catalog.bronze("bronze_ais_positions")
+    # Dev:  "ferrylakehouse.dgn_ousmane_bronze.bronze_ais_positions"
+    # Prod: "ferrylakehouse.bronze.bronze_ais_positions"
 
 Environment awareness comes from the bundle, not from this file. Jobs pass
 catalog/schema as notebook widgets; DLT pipelines pass them through the
@@ -25,6 +25,7 @@ from — someone's personal dev sandbox.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 
 
 @dataclass(frozen=True)
@@ -82,40 +83,70 @@ class AisIngestConfig:
     """
     Bronze AIS ingestion behaviour.
 
-    NOAA republishes a daily archive of US coastal AIS traffic as one
-    zstd-compressed CSV per day. `vessel_types` filters that firehose down to
-    ferry/passenger traffic — AIS type codes 60-69 are the passenger-vessel
-    block, which is what this lakehouse is about.
+    NOAA (marinecadastre.gov) republishes a daily archive of US coastal AIS
+    traffic, one file per day. The file format changed over time:
 
-    `mode` controls write semantics:
-      - 'append' for incremental daily runs (the normal case)
-      - 'overwrite' for a full rebuild
+      - up to 2024: ``AIS_YYYY_MM_DD.zip`` containing one CSV with PascalCase
+        headers (``MMSI, BaseDateTime, LAT, LON, ..., VesselType, ...``)
+      - from 2025: ``ais-YYYY-MM-DD.csv.zst`` with snake_case headers
+
+    ``url_for`` picks the right one by year, and
+    ``ferry_lakehouse.transforms.bronze.normalize_noaa_columns`` maps both
+    header styles onto one schema, so bronze is stable across formats.
+
+    ``vessel_types`` filters the firehose down to passenger traffic — AIS type
+    codes 60-69 are the passenger-vessel block.
+
+    Writes are idempotent per day (Delta ``replaceWhere`` on ``ais_date``), so
+    re-running a date range replaces those days instead of duplicating them.
     """
 
-    source_url_template: str = (
-        "https://coast.noaa.gov/htdata/CMSP/AISDataHandler/{year}/ais-{date}.csv.zst"
-    )
+    base_url: str = "https://coast.noaa.gov/htdata/CMSP/AISDataHandler"
+    zst_from_year: int = 2025
     vessel_types: tuple[int, ...] = tuple(range(60, 70))
-    mode: str = "append"
+    bronze_table: str = "bronze_ais_positions"
 
-    def url_for(self, day) -> str:
-        """Build the NOAA download URL for a given datetime.date."""
-        return self.source_url_template.format(
-            year=day.strftime("%Y"),
-            date=day.strftime("%Y-%m-%d"),
-        )
+    def url_for(self, day: date) -> str:
+        """Build the NOAA download URL for a given date."""
+        if day.year >= self.zst_from_year:
+            return f"{self.base_url}/{day:%Y}/ais-{day:%Y-%m-%d}.csv.zst"
+        return f"{self.base_url}/{day:%Y}/AIS_{day:%Y_%m_%d}.zip"
+
+
+@dataclass(frozen=True)
+class BoundingBox:
+    """A lat/lon rectangle, inclusive on all edges."""
+
+    min_lat: float
+    max_lat: float
+    min_lon: float
+    max_lon: float
 
 
 @dataclass(frozen=True)
 class GeoConfig:
     """
-    Spatial indexing settings.
+    Spatial settings.
 
-    H3 resolution 9 cells are roughly 175 m across — fine enough to distinguish
-    adjacent ferry berths, coarse enough that a vessel dwelling at a terminal
-    stays in one or two cells. Used to join vessel positions to terminals.
+    ``area`` is Puget Sound + the San Juan Islands, which contains every
+    Washington State Ferries terminal (Point Defiance in the south to Sidney
+    B.C. in the north-west). Silver drops positions outside it, which shrinks
+    the US-wide NOAA feed to what this lakehouse is about.
+
+    ``terminal_radius_m``: a vessel within this distance of a terminal is
+    "at" that terminal. 300 m covers the slip and approach without touching
+    the nearest neighbouring terminal (Shaw/Orcas, ~1.2 km apart, are closest).
+
+    ``max_trip_minutes``: a terminal-to-terminal gap longer than this is a
+    coverage gap or the vessel being out of service, not a crossing.
+
+    ``h3_resolution``: res 9 cells are ~175 m across, used to tag terminals
+    for cheap cell-based lookups on Databricks.
     """
 
+    area: BoundingBox = field(default_factory=lambda: BoundingBox(47.25, 48.75, -123.5, -122.2))
+    terminal_radius_m: float = 300.0
+    max_trip_minutes: int = 240
     h3_resolution: int = 9
 
 

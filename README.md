@@ -12,9 +12,9 @@ same way to dev and prod.
 
 | Layer  | Schema           | Contents                                                   |
 |--------|------------------|--------------------------------------------------------------|
-| Bronze | `*_bronze`       | Raw AIS ingest, landed as-is                                  |
-| Silver | `*_silver`       | Cleaned vessel positions, terminals, catchment areas (e.g. WSF ports) |
-| Gold   | `*_gold`         | Sessionized trips, enriched for analytics/reporting          |
+| Bronze | `*_bronze`       | `bronze_ais_positions` — NOAA AIS, passenger vessels (types 60-69), values as landed + lineage columns |
+| Silver | `*_silver`       | `silver_ais_positions` — typed, de-duplicated, Puget Sound only; `silver_ports_wsf` — WSF terminals |
+| Gold   | `*_gold`         | `gold_ferry_trips` — one row per terminal-to-terminal crossing |
 
 - **Dev** deploys to a per-user sandbox — schemas are prefixed with your Databricks username so
   multiple developers can work without colliding.
@@ -28,7 +28,7 @@ Resources are chosen per source, by how the data actually arrives:
 
 | | Resource | Trigger | Why |
 |---|---|---|---|
-| NOAA AIS archive → bronze | `bronze_ais_backfill` **job** | Manual only | A bulk HTTP download over a date range. No incremental state for DLT to manage, and it *appends* — a schedule would duplicate rows on re-run. |
+| NOAA AIS archive → bronze | `bronze_ais_backfill` **job** | Manual only | A bulk HTTP download over a date range of a fixed historical archive — no incremental state for DLT to manage. Each day is written with `replaceWhere ais_date = …`, so re-runs are safe. |
 | Silver + gold | `ferry_lakehouse_etl` **DLT pipeline** | On demand / scheduled | Declaratively re-derived every run. DLT gives lineage, expectations, and incremental refresh for free. |
 
 The bronze **layer** is not inherently one-shot — the NOAA archive just happens
@@ -49,18 +49,39 @@ permissions instead of quietly reading or writing someone's dev sandbox. Jobs
 supply overrides as widgets, pipelines through their `configuration:` block;
 both land in `config.override(...)`.
 
+### Logic lives in the package, not in notebooks
+
+Notebooks and pipeline files are thin wiring: read → call a function → write.
+Every transformation is a plain function `DataFrame -> DataFrame` in
+`src/ferry_lakehouse/transforms/`, so it can be unit tested on a laptop with a
+local Spark session — no workspace, no cluster, seconds per run.
+
+How trips are derived (`transforms/trips.py`) — "gaps and islands":
+
+1. Tag each position with the nearest WSF terminal within 300 m (broadcast
+   distance join against ~20 terminals), or NULL when at sea.
+2. Per vessel, ordered by time, start a new island whenever that state changes;
+   a run of positions at one terminal is a *visit*.
+3. Consecutive visits to *different* terminals are a trip: departs at the last
+   ping of one visit, arrives at the first ping of the next. Gaps over 4 h are
+   dropped as coverage gaps, not crossings.
+
 ## Project layout
 
-- `src/ferry_lakehouse/`: Shared Python code usable by jobs and pipelines.
-  - `config/settings.py`: Catalog, schema, volume, and ingest configuration.
+- `src/ferry_lakehouse/`: The Python package — all logic, typed and tested.
+  - `config/settings.py`: Catalog, schema, volume, ingest, and geo configuration.
+  - `ingest/noaa.py`: Download and unpack NOAA archives (`.zip` and `.zst`).
+  - `transforms/bronze.py`: Map both NOAA header styles to one bronze schema, add lineage.
+  - `transforms/silver.py`: Types, AIS "not available" sentinels, validity, area filter, dedup.
+  - `transforms/terminals.py`: Parse the WSF terminal feed.
+  - `transforms/trips.py`: Positions → terminal-to-terminal trips.
 - `src/backfill/`: Bulk-load notebooks run as jobs, not as pipeline source.
   - `bronze_ingest_ais_raw.ipynb`: NOAA AIS archive → bronze.
-- `src/ferry_lakehouse_etl/`: The DLT pipeline (silver + gold only).
-  - `transformations/2_silver/`: Cleaned positions/ports (e.g. `silver_ports_wsf.py`).
-  - `transformations/3_gold/`: Enriched, sessionized trip data.
+- `src/ferry_lakehouse_etl/`: The DLT pipeline (silver + gold), thin wrappers + expectations.
 - `resources/`: Bundle resource definitions (pipeline, job).
-- `tests/unit/`: Pure-Python tests. No Spark, run offline.
-- `tests/integration/`: Tests needing a live workspace via Databricks Connect.
+- `tests/unit/`: Offline tests — pure Python and local PySpark.
+- `tests/integration/`: The same transforms on real Databricks compute via Databricks Connect.
+- `tests/fixtures/`: Saved source payloads, so tests never hit the network.
 
 ## Getting started
 
@@ -103,8 +124,8 @@ with this project. It's also possible to interact with it directly using the CLI
     databricks bundle deploy --target prod
     ```
 
-4. Load bronze. Run this once for the date range you want — it appends, so
-   re-running the same range duplicates rows:
+4. Load bronze for the date range you want. Re-running a range replaces those
+   days, it does not duplicate them:
     ```
     databricks bundle run bronze_ais_backfill --params start_date=2021-01-01,end_date=2021-01-31
     ```
@@ -118,11 +139,19 @@ with this project. It's also possible to interact with it directly using the CLI
     databricks bundle run ferry_lakehouse_etl --refresh <transformation_name>
     ```
 
-6. Run tests locally. Unit tests need no workspace connection:
-    ```
-    uv run pytest tests/unit
-    ```
-    Integration tests use Databricks Connect and do need one:
-    ```
-    uv run pytest tests/integration
-    ```
+6. Run tests locally — see [Testing](#testing).
+
+## Testing
+
+| Layer | What it proves | Needs | Command |
+|---|---|---|---|
+| Unit — pure Python | config, NOAA URL/unpacking, WSF feed parsing | nothing | `uv run pytest` |
+| Unit — PySpark | bronze/silver/gold transforms on hand-built DataFrames (local Spark, ANSI on, UTC) | Java 17 (`brew install openjdk@17`) | `uv run pytest` |
+| Integration | the same transforms run on the Databricks runtime | workspace auth | `uv run --no-default-groups --group integration pytest tests/integration` |
+
+`uv run pytest` runs both unit layers (~15 s). Integration tests use a separate
+dependency group because `databricks-connect` ships its own PySpark and can't
+share a virtualenv with plain `pyspark`. They compute on in-memory data and
+never write to a table.
+
+Lint and format: `uv run ruff check . && uv run ruff format --check .`

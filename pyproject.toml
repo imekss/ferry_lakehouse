@@ -2,7 +2,7 @@
 name = "ferry_lakehouse"
 version = "0.0.1"
 authors = [{ name = "dgn.ousmane@gmail.com" }]
-requires-python = ">=3.10,<3.13"
+requires-python = ">=3.12,<3.13"  # matches serverless environment version 4
 dependencies = [
     # Any dependencies for jobs and pipelines in this project can be added here
     # See also https://docs.databricks.com/dev-tools/bundles/library-dependencies
@@ -12,20 +12,51 @@ dependencies = [
 ]
 
 [dependency-groups]
+# Local development: lint + offline tests, including PySpark tests on a local
+# Spark session (needs Java 17+). Installed by default with `uv sync`.
 dev = [
     "pytest",
     "ruff",
-    "databricks-dlt",
-    "databricks-connect>=15.4,<15.5",
+    "chispa",
+    "pyspark>=4.0,<4.1",
+    "zstandard",
     "ipykernel",
 ]
+# Integration tests against a live workspace via Databricks Connect.
+# databricks-connect ships its own patched pyspark, so it cannot share a venv
+# with the plain `pyspark` above — hence the conflict declaration below:
+#   uv sync --no-default-groups --group integration
+#   uv run --no-default-groups --group integration pytest tests/integration
+# Keep the major version aligned with the serverless environment version used
+# in resources/*.yml (environment_version "4").
+integration = [
+    "pytest",
+    "databricks-connect>=17.0,<18",
+]
+
+[tool.uv]
+default-groups = ["dev"]
+conflicts = [[{ group = "dev" }, { group = "integration" }]]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.build.targets.wheel]
+packages = ["src/ferry_lakehouse"]
+
+[tool.pytest.ini_options]
+# Default run is offline. Integration tests are opt-in (see dependency group above).
+testpaths = ["tests/unit"]
+addopts = "-ra"
+
 [tool.ruff]
 line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+# pycodestyle, pyflakes, isort, bugbear, pyupgrade, simplify
+select = ["E", "F", "I", "B", "UP", "SIM"]
 
 [tool.ruff.lint.per-file-ignores]
 # Databricks injects `spark` and `dbutils` into notebooks and DLT source files

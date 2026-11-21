@@ -32,15 +32,11 @@ class TestCatalogConfig:
 
     def test_bronze_produces_fully_qualified_name(self):
         cfg = CatalogConfig(bronze_schema="bronze")
-        assert cfg.bronze("bronze_ais_ferry_passenger") == (
-            "ferrylakehouse.bronze.bronze_ais_ferry_passenger"
-        )
+        assert cfg.bronze("bronze_ais_positions") == ("ferrylakehouse.bronze.bronze_ais_positions")
 
     def test_silver_produces_fully_qualified_name(self):
         cfg = CatalogConfig(silver_schema="dgn_ousmane_silver")
-        assert cfg.silver("silver_ports_wsf") == (
-            "ferrylakehouse.dgn_ousmane_silver.silver_ports_wsf"
-        )
+        assert cfg.silver("silver_ports_wsf") == ("ferrylakehouse.dgn_ousmane_silver.silver_ports_wsf")
 
     def test_gold_produces_fully_qualified_name(self):
         cfg = CatalogConfig(gold_schema="gold")
@@ -92,12 +88,8 @@ class TestFerryLakehouseConfig:
 
     def test_volume_path_follows_overridden_schema(self):
         """The raw volume must move with the schema, or dev writes into prod storage."""
-        updated = FerryLakehouseConfig().override(
-            bronze_schema="dgn_ousmane_bronze"
-        )
-        assert updated.raw_volume_path == (
-            "/Volumes/ferrylakehouse/dgn_ousmane_bronze/raw_ais"
-        )
+        updated = FerryLakehouseConfig().override(bronze_schema="dgn_ousmane_bronze")
+        assert updated.raw_volume_path == ("/Volumes/ferrylakehouse/dgn_ousmane_bronze/raw_ais")
 
 
 class TestPathConfig:
@@ -122,15 +114,17 @@ class TestAisIngestConfig:
         assert 60 in cfg.vessel_types and 69 in cfg.vessel_types
         assert 59 not in cfg.vessel_types and 70 not in cfg.vessel_types
 
-    def test_default_mode_is_append(self):
-        """Daily runs accumulate; overwrite would silently drop history."""
-        assert AisIngestConfig().mode == "append"
+    def test_bronze_table_name(self):
+        assert AisIngestConfig().bronze_table == "bronze_ais_positions"
 
-    def test_url_for_builds_noaa_path(self):
+    def test_url_for_legacy_years_uses_zip_archive(self):
+        """Regression: the old .csv.zst pattern 404s for 2021; NOAA serves AIS_YYYY_MM_DD.zip."""
         url = AisIngestConfig().url_for(date(2021, 1, 1))
-        assert url == (
-            "https://coast.noaa.gov/htdata/CMSP/AISDataHandler/2021/ais-2021-01-01.csv.zst"
-        )
+        assert url == "https://coast.noaa.gov/htdata/CMSP/AISDataHandler/2021/AIS_2021_01_01.zip"
+
+    def test_url_for_2025_onwards_uses_zst_archive(self):
+        url = AisIngestConfig().url_for(date(2025, 3, 9))
+        assert url == "https://coast.noaa.gov/htdata/CMSP/AISDataHandler/2025/ais-2025-03-09.csv.zst"
 
 
 class TestGeoConfig:
@@ -139,3 +133,21 @@ class TestGeoConfig:
     def test_h3_resolution_is_9(self):
         """Res 9 (~175 m) separates adjacent ferry berths; coarser would merge them."""
         assert GeoConfig().h3_resolution == 9
+
+    @pytest.mark.parametrize(
+        ("name", "lat", "lon"),
+        [
+            ("Point Defiance (southernmost)", 47.306519, -122.514053),
+            ("Sidney B.C. (westernmost)", 48.643114, -123.396739),
+            ("Anacortes", 48.507351, -122.677),
+            ("Mukilteo (easternmost)", 47.9506, -122.297),
+        ],
+    )
+    def test_area_contains_every_wsf_terminal(self, name, lat, lon):
+        area = GeoConfig().area
+        assert area.min_lat <= lat <= area.max_lat, name
+        assert area.min_lon <= lon <= area.max_lon, name
+
+    def test_terminal_radius_is_smaller_than_closest_terminal_pair(self):
+        """Shaw and Orcas are ~1.2 km apart: a radius above half that would tag one ping to both."""
+        assert GeoConfig().terminal_radius_m < 600

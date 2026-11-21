@@ -1,0 +1,66 @@
+{
+  "FeedName": "Ferry Terminals",
+  "Timestamp": "11/21/2026 1:25:02 PM",
+  "FeedContentList": [
+    {
+      "Terminal": {
+        "System": "WSF",
+        "TerminalID": 1,
+        "TerminalName": "Anacortes",
+        "Latitude": 48.507351,
+        "Longitude": -122.677,
+        "Bulletins": [
+          {
+            "BulletinTitle": "Sample bulletin",
+            "BulletinLastUpdated": new Date(1795294200623)
+          }
+        ]
+      }
+    },
+    {
+      "Terminal": {
+        "System": "WSF",
+        "TerminalID": 3,
+        "TerminalName": "Bainbridge Island",
+        "Latitude": 47.622339,
+        "Longitude": -122.509617,
+        "Bulletins": [
+          {
+            "BulletinTitle": "Sample bulletin",
+            "BulletinLastUpdated": new Date(1795294200623)
+          }
+        ]
+      }
+    },
+    {
+      "Terminal": {
+        "System": "WSF",
+        "TerminalID": 11,
+        "TerminalName": "Coupeville ",
+        "Latitude": 48.159008,
+        "Longitude": -122.672603,
+        "Bulletins": [
+          {
+            "BulletinTitle": "Sample bulletin",
+            "BulletinLastUpdated": new Date(1795294200623)
+          }
+        ]
+      }
+    },
+    {
+      "Terminal": {
+        "System": "WSF",
+        "TerminalID": 7,
+        "TerminalName": "Seattle",
+        "Latitude": 47.602501,
+        "Longitude": -122.340472,
+        "Bulletins": [
+          {
+            "BulletinTitle": "Sample bulletin",
+            "BulletinLastUpdated": new Date(1795294200623)
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -49,3 +49,6 @@ resources:
           # Editable install of the ferry_lakehouse package, so transformations
           # can `from ferry_lakehouse.config.settings import config`.
           - --editable ${workspace.file_path}
+          # silver_ports_wsf fetches the WSF feed. Preinstalled on serverless
+          # today, declared anyway so the environment doesn't rely on that.
+          - requests

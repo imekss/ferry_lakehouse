@@ -16,7 +16,17 @@ using Auto Loader.
 - `transformations/2_silver/`: cleaned positions, terminals, catchment areas.
 - `transformations/3_gold/`: sessionized trips, enriched for analytics.
 
-By convention every dataset is a separate file.
+By convention every dataset is a separate file, and each file is thin wiring:
+read inputs, call a tested function from `ferry_lakehouse.transforms`, declare
+expectations. No transformation logic lives in this folder.
+
+Current datasets:
+
+| File | Table | Logic |
+|---|---|---|
+| `2_silver/silver_ports_wsf.py` | `silver_ports_wsf` | `transforms.terminals.parse_wsf_terminals` |
+| `2_silver/silver_ais_positions.py` | `silver_ais_positions` | `transforms.silver.clean_positions` |
+| `3_gold/gold_ferry_trips.py` | `gold_ferry_trips` | `transforms.trips.sessionize_trips` |
 
 ## Writing a transformation
 
@@ -34,7 +44,8 @@ config = config.override(
     gold_schema=spark.conf.get("gold_schema", ""),
 )
 
-@dp.table(name=config.catalog.gold("gold_ferry_trips"))
+
+@dp.materialized_view(name=config.catalog.gold("gold_ferry_trips"))
 def gold_ferry_trips():
     return spark.read.table(config.catalog.silver("silver_ports_wsf"))
 ```
