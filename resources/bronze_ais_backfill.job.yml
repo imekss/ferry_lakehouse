@@ -8,11 +8,15 @@
 # corpus, so loading it is a one-off over a chosen date range.
 #
 # Why not DLT: a bulk load over a date range is not a continuously maintained
-# dataset. It downloads .zst archives over HTTP, decompresses them to a volume,
-# and appends once. There is no incremental state for DLT to manage.
+# dataset. It downloads NOAA archives (.zip up to 2024, .zst from 2025) over
+# HTTP, decompresses them to a volume, and writes each day once. There is no
+# incremental state for DLT to manage.
 #
-# Why no trigger: the notebook appends. A schedule would re-download the same
-# date range and duplicate every row. Run it by hand, for the range you want:
+# Idempotent: each day is written with Delta replaceWhere on ais_date, so
+# re-running a range replaces those days rather than duplicating them.
+#
+# Why no trigger: the source is a fixed historical archive, so there is nothing
+# new to pick up on a schedule. Run it by hand, for the range you want:
 #
 #   databricks bundle run bronze_ais_backfill -t dev
 #
@@ -57,7 +61,7 @@ resources:
               # The project wheel, so the notebook can import
               # ferry_lakehouse.config.settings instead of hardcoding schemas.
               - ../dist/*.whl
-              # Decompresses NOAA's .zst archives. Declared here rather than
+              # Decompresses NOAA's 2025+ .zst archives. Declared here rather than
               # via %pip install so the environment is reproducible and the
               # notebook does not need a Python restart mid-run.
               - zstandard
