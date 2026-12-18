@@ -11,7 +11,8 @@ from datetime import datetime, timedelta
 import pytest
 from pyspark.sql import functions as F
 
-from ferry_lakehouse.transforms.trips import haversine_m, sessionize_trips, tag_terminal
+from ferry_lakehouse.transforms.geo import haversine_m
+from ferry_lakehouse.transforms.trips import sessionize_trips, tag_terminal
 
 BASE = datetime(2021, 1, 1, 8, 0)
 RADIUS_M = 300.0
