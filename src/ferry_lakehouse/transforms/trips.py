@@ -138,15 +138,19 @@ def sessionize_trips(
     )
 
 
-def service_date(column: str) -> Column:
+def pacific_time(column: str) -> Column:
     """
-    The WSF service date of the timestamp ``column``: Pacific date, the day starting at 3 a.m.
+    The Pacific wall-clock time (TIMESTAMP_NTZ) of the timestamp ``column``.
 
-    ``convert_timezone`` gives the Pacific wall-clock time whatever the Spark
-    session time zone is, so the date does not depend on cluster settings.
+    ``convert_timezone`` gives it whatever the Spark session time zone is, so
+    results do not depend on cluster settings.
     """
-    pacific = F.expr(f"convert_timezone('{SERVICE_TIME_ZONE}', `{column}`)")
-    return F.to_date(pacific - F.expr(f"INTERVAL {SERVICE_DAY_START_HOUR} HOURS"))
+    return F.expr(f"convert_timezone('{SERVICE_TIME_ZONE}', `{column}`)")
+
+
+def service_date(column: str) -> Column:
+    """The WSF service date of the timestamp ``column``: Pacific date, the day starting at 3 a.m."""
+    return F.to_date(pacific_time(column) - F.expr(f"INTERVAL {SERVICE_DAY_START_HOUR} HOURS"))
 
 
 def ferry_trips(
