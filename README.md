@@ -13,7 +13,7 @@ same way to dev and prod.
 | Layer  | Schema           | Contents                                                   |
 |--------|------------------|--------------------------------------------------------------|
 | Bronze | `bronze`         | `bronze_ais_positions` — NOAA AIS, passenger vessels (types 60-69), values as landed + lineage columns |
-| Silver | `silver`         | `silver_ais_positions` — typed, de-duplicated, Puget Sound only; `silver_ports_wsf` — WSF terminals |
+| Silver | `silver`         | `silver_ais_positions` — typed, de-duplicated, Puget Sound only; `silver_wsf_vessels`, `silver_wsf_terminals` — the WSF fleet and terminals, from CSV files in Git |
 | Gold   | `gold`           | `gold_ferry_trips` — one row per terminal-to-terminal crossing |
 
 - **Bronze** is one shared schema for every target. It holds a year of NOAA data, loaded once
@@ -81,11 +81,13 @@ How trips are derived (`transforms/trips.py`) — "gaps and islands":
   - `jobs/load_noaa.py`: Entry point of the backfill job: NOAA days → bronze, skipping loaded days.
   - `transforms/bronze.py`: Map both NOAA header styles to one bronze schema, add lineage.
   - `transforms/silver.py`: Types, AIS "not available" sentinels, validity, area filter, dedup.
-  - `transforms/terminals.py`: Parse the WSF terminal feed.
+  - `reference/`: The WSF fleet (`wsf_vessels.csv`) and terminals (`wsf_terminals.csv`), checked on load.
+  - `transforms/terminals.py`: Parse the WSF terminal feed, for the refresh script.
   - `transforms/trips.py`: Positions → terminal-to-terminal trips.
 - `src/ferry_lakehouse_etl/`: The DLT pipeline (silver + gold), thin wrappers + expectations.
 - `resources/`: Bundle resource definitions (silver and gold schemas, pipeline, job).
 - `scripts/copy_legacy_bronze.py`: The one-off copy of the 2025 bronze from the first version.
+- `scripts/refresh_wsf_terminals.py`: Write `wsf_terminals.csv` again from the WSDOT feed.
 - `docs/legacy.md`: The first version's notebooks and tables, and what replaced them.
 - `tests/unit/`: Offline tests — pure Python and local PySpark.
 - `tests/integration/`: The same transforms on real Databricks compute via Databricks Connect.
