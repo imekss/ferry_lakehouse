@@ -1,0 +1,51 @@
+# Weather load: hourly weather per WSF route from Open-Meteo's archive into
+# bronze.bronze_weather_hourly. Manual, like the NOAA backfill: the history
+# does not change, so there is nothing to schedule.
+#
+# Writes where bronze_schema says: in dev that is your sandbox by default, as
+# for the NOAA backfill. Load the shared bronze with bronze_schema=bronze:
+#
+#   databricks bundle run bronze_weather_load -t dev \
+#     --params bronze_schema=bronze,start_date=2025-01-01,end_date=2026-01-01
+#
+# The end date is one day past the year, because the last service day of the
+# year runs to 3 a.m. Pacific, 11:00 UTC, on the next day.
+
+resources:
+  jobs:
+    bronze_weather_load:
+      name: bronze_weather_load
+      description: Load hourly weather per WSF route from Open-Meteo into bronze. Replaces the days it loads.
+
+      parameters:
+        - name: catalog
+          default: ${var.catalog}
+        - name: bronze_schema
+          default: ${var.backfill_schema}
+        - name: start_date
+          default: "2025-01-01"
+        - name: end_date
+          default: "2026-01-01"
+
+      tasks:
+        - task_key: load_weather
+          environment_key: default
+          python_wheel_task:
+            package_name: ferry_lakehouse
+            entry_point: load_weather
+            parameters:
+              - --catalog
+              - "{{job.parameters.catalog}}"
+              - --bronze-schema
+              - "{{job.parameters.bronze_schema}}"
+              - --start-date
+              - "{{job.parameters.start_date}}"
+              - --end-date
+              - "{{job.parameters.end_date}}"
+
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ../dist/*.whl

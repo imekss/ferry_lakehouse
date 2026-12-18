@@ -103,3 +103,23 @@ def load_wsf_routes() -> list[tuple[str, int, int]]:
         # Each leg must name one route, or a trip would be counted on two.
         raise ValueError("wsf_routes.csv: a terminal pair appears twice")
     return legs
+
+
+def route_weather_points() -> list[tuple[str, float, float]]:
+    """
+    (route, latitude, longitude) per route: the middle of its terminals, where
+    its weather is read. Puget Sound weather varies over a few kilometres, so
+    each route gets its own point instead of one for the whole sound.
+    """
+    coords = {terminal_id: (lat, lon) for terminal_id, _, lat, lon in load_wsf_terminals()}
+    terminals: dict[str, set[int]] = {}
+    for route, a, b in load_wsf_routes():
+        terminals.setdefault(route, set()).update((a, b))
+    return [
+        (
+            route,
+            round(sum(coords[t][0] for t in ids) / len(ids), 3),
+            round(sum(coords[t][1] for t in ids) / len(ids), 3),
+        )
+        for route, ids in terminals.items()
+    ]
