@@ -26,7 +26,7 @@ Current datasets:
 |---|---|---|
 | `2_silver/silver_wsf_vessels.py` | `silver_wsf_vessels` | `reference.load_wsf_vessels` |
 | `2_silver/silver_wsf_terminals.py` | `silver_wsf_terminals` | `reference.load_wsf_terminals` |
-| `2_silver/silver_ais_positions.py` | `silver_ais_positions` | `transforms.silver.clean_positions` |
+| `2_silver/silver_wsf_positions.py` | `silver_wsf_positions` | `transforms.silver.wsf_positions` |
 | `3_gold/gold_ferry_trips.py` | `gold_ferry_trips` | `transforms.trips.sessionize_trips` |
 
 ## Writing a transformation
