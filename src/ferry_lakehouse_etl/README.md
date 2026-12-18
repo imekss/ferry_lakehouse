@@ -4,7 +4,7 @@ The DLT (Lakeflow Declarative) pipeline. Today: **silver and gold**.
 
 The NOAA AIS archive is not here. It is a fixed historical corpus loaded by a
 bulk HTTP download, which is not a declaratively maintained dataset — it lives
-in `src/backfill/` and runs as the `bronze_ais_backfill` job.
+in `ferry_lakehouse.jobs.load_noaa` and runs as the `bronze_ais_backfill` job.
 
 That is a property of that one source, not of the bronze layer. A source that
 arrives continuously belongs here, as a `transformations/1_bronze/` dataset

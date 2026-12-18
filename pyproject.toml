@@ -11,6 +11,10 @@ dependencies = [
     # add dependencies to the 'environment' section of your pipeline.yml file instead
 ]
 
+# Entry points of the jobs. A python_wheel_task names one of these.
+[project.scripts]
+load_noaa = "ferry_lakehouse.jobs.load_noaa:main"
+
 [dependency-groups]
 # Local development: lint + offline tests, including PySpark tests on a local
 # Spark session (needs Java 17+). Installed by default with `uv sync`.
@@ -59,8 +63,7 @@ target-version = "py312"
 select = ["E", "F", "I", "B", "UP", "SIM"]
 
 [tool.ruff.lint.per-file-ignores]
-# Databricks injects `spark` and `dbutils` into notebooks and DLT source files
-# at runtime, so they are never imported. See .vscode/__builtins__.pyi for the
-# stubs that give editors the same knowledge.
-"src/backfill/*.ipynb" = ["F821"]
+# Databricks injects `spark` into DLT source files at runtime, so it is never
+# imported. See .vscode/__builtins__.pyi for the stubs that give editors the
+# same knowledge.
 "src/ferry_lakehouse_etl/transformations/**" = ["F821"]
