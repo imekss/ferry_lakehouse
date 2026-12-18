@@ -31,6 +31,7 @@ Current datasets:
 | `3_gold/gold_ferry_trips.py` | `gold_ferry_trips` | `transforms.trips.ferry_trips` |
 | `3_gold/gold_route_daily.py` | `gold_route_daily` | `transforms.marts.route_daily` |
 | `3_gold/gold_vessel_daily.py` | `gold_vessel_daily` | `transforms.marts.vessel_daily` |
+| `3_gold/gold_crossing_delays.py` | `gold_crossing_delays` | `transforms.marts.crossing_delays` |
 | `3_gold/gold_data_quality_daily.py` | `gold_data_quality_daily` | `transforms.marts.data_quality_daily` |
 
 ## Writing a transformation
