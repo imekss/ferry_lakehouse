@@ -9,99 +9,56 @@ from datetime import date
 
 import pytest
 
-from ferry_lakehouse.config.settings import (
-    AisIngestConfig,
-    CatalogConfig,
-    FerryLakehouseConfig,
-    GeoConfig,
-    PathConfig,
-    config,
+from ferry_lakehouse.config.settings import AisIngestConfig, GeoConfig, Tables
+
+DEV = Tables(
+    catalog="ferrylakehouse",
+    bronze_schema="bronze",
+    silver_schema="dev_dgn_ousmane_silver",
+    gold_schema="dev_dgn_ousmane_gold",
 )
 
 
-class TestCatalogConfig:
-    """Tests for the CatalogConfig frozen dataclass."""
+class TestTables:
+    """Table names are built only from what the bundle passes in."""
 
-    def test_defaults_are_prod_names(self):
-        """Defaults must be prod, so a missing override never lands in someone's sandbox."""
-        cfg = CatalogConfig()
-        assert cfg.catalog == "ferrylakehouse"
-        assert cfg.bronze_schema == "bronze"
-        assert cfg.silver_schema == "silver"
-        assert cfg.gold_schema == "gold"
+    def test_fully_qualified_names(self):
+        assert DEV.bronze("bronze_ais_positions") == "ferrylakehouse.bronze.bronze_ais_positions"
+        assert DEV.silver("silver_ports_wsf") == "ferrylakehouse.dev_dgn_ousmane_silver.silver_ports_wsf"
+        assert DEV.gold("gold_ferry_trips") == "ferrylakehouse.dev_dgn_ousmane_gold.gold_ferry_trips"
 
-    def test_bronze_produces_fully_qualified_name(self):
-        cfg = CatalogConfig(bronze_schema="bronze")
-        assert cfg.bronze("bronze_ais_positions") == ("ferrylakehouse.bronze.bronze_ais_positions")
+    @pytest.mark.parametrize("missing", ["catalog", "bronze_schema", "silver_schema", "gold_schema"])
+    def test_an_unset_parameter_raises_instead_of_falling_back(self, missing):
+        """An unset job or pipeline parameter arrives as ''; it must not become a default schema."""
+        values = {"catalog": "c", "bronze_schema": "b", "silver_schema": "s", "gold_schema": "g", missing: ""}
+        with pytest.raises(ValueError, match=missing):
+            Tables(**values)
 
-    def test_silver_produces_fully_qualified_name(self):
-        cfg = CatalogConfig(silver_schema="dgn_ousmane_silver")
-        assert cfg.silver("silver_ports_wsf") == ("ferrylakehouse.dgn_ousmane_silver.silver_ports_wsf")
+    def test_the_job_needs_no_silver_or_gold_schema(self):
+        job = Tables(catalog="ferrylakehouse", bronze_schema="dev_dgn_ousmane_bronze")
+        assert job.bronze("t") == "ferrylakehouse.dev_dgn_ousmane_bronze.t"
+        with pytest.raises(ValueError, match="silver_schema"):
+            job.silver("t")
 
-    def test_gold_produces_fully_qualified_name(self):
-        cfg = CatalogConfig(gold_schema="gold")
-        assert cfg.gold("gold_ferry_trips") == "ferrylakehouse.gold.gold_ferry_trips"
-
-    def test_catalog_config_is_immutable(self):
-        """Frozen dataclass must refuse attribute mutation."""
-        cfg = CatalogConfig()
-        with pytest.raises(FrozenInstanceError):
-            cfg.catalog = "evil"
-
-
-class TestFerryLakehouseConfig:
-    """Tests for the top-level config object."""
-
-    def test_default_singleton_has_expected_values(self):
-        assert config.catalog.catalog == "ferrylakehouse"
-        assert config.raw_volume_path == "/Volumes/ferrylakehouse/bronze/raw_ais"
-        assert config.raw_volume_name == "ferrylakehouse.bronze.raw_ais"
-
-    def test_override_returns_new_object(self):
-        """override should be pure — original config unchanged."""
-        original = FerryLakehouseConfig()
-        updated = original.override(bronze_schema="dgn_ousmane_bronze")
-
-        # Original untouched
-        assert original.catalog.bronze_schema == "bronze"
-        # New object reflects the override
-        assert updated.catalog.bronze_schema == "dgn_ousmane_bronze"
-        # Other fields preserved
-        assert updated.catalog.catalog == "ferrylakehouse"
-        assert updated.catalog.silver_schema == "silver"
-
-    def test_override_with_all_schemas(self):
-        updated = FerryLakehouseConfig().override(
-            bronze_schema="b",
-            silver_schema="s",
-            gold_schema="g",
+    def test_from_conf_reads_the_pipeline_configuration(self):
+        tables = Tables.from_conf(
+            {"catalog": "ferrylakehouse", "bronze_schema": "bronze", "silver_schema": "silver", "gold_schema": "gold"}
         )
-        assert updated.catalog.bronze_schema == "b"
-        assert updated.catalog.silver_schema == "s"
-        assert updated.catalog.gold_schema == "g"
+        assert tables.gold("t") == "ferrylakehouse.gold.t"
 
-    def test_empty_parameter_falls_back_to_default(self):
-        """An unset parameter arrives as '' — that must not produce 'catalog..table'."""
-        updated = FerryLakehouseConfig().override(bronze_schema="")
-        assert updated.catalog.bronze_schema == "bronze"
-        assert ".." not in updated.catalog.bronze("t")
+    def test_from_conf_raises_on_a_missing_key(self):
+        with pytest.raises(ValueError, match="gold_schema"):
+            Tables.from_conf({"catalog": "c", "bronze_schema": "b", "silver_schema": "s"})
 
-    def test_volume_path_follows_overridden_schema(self):
-        """The raw volume must move with the schema, or dev writes into prod storage."""
-        updated = FerryLakehouseConfig().override(bronze_schema="dgn_ousmane_bronze")
-        assert updated.raw_volume_path == ("/Volumes/ferrylakehouse/dgn_ousmane_bronze/raw_ais")
+    def test_raw_volume_follows_the_bronze_schema(self):
+        """The backfill stages archives next to the table it writes, so dev never stages in prod's volume."""
+        job = Tables(catalog="ferrylakehouse", bronze_schema="dev_dgn_ousmane_bronze")
+        assert job.raw_volume_name == "ferrylakehouse.dev_dgn_ousmane_bronze.raw_ais"
+        assert job.raw_volume_path == "/Volumes/ferrylakehouse/dev_dgn_ousmane_bronze/raw_ais"
 
-
-class TestPathConfig:
-    """Tests for PathConfig."""
-
-    def test_volume_path_points_to_uc_volume(self):
-        result = PathConfig().volume_path("ferrylakehouse", "bronze")
-        assert result == "/Volumes/ferrylakehouse/bronze/raw_ais"
-
-    def test_volume_name_is_three_part(self):
-        result = PathConfig().volume_name("ferrylakehouse", "bronze")
-        assert result.count(".") == 2
+    def test_is_immutable(self):
+        with pytest.raises(FrozenInstanceError):
+            DEV.catalog = "other"
 
 
 class TestAisIngestConfig:

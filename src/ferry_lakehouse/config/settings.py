@@ -1,83 +1,90 @@
 """
-ferry_lakehouse project configuration.
+ferry_lakehouse project configuration: table names and fixed settings.
 
-Centralises catalog, schema, volume paths, and ingest settings. Notebooks and
-modules import from here — no hardcoded catalog/schema strings scattered across
-the codebase.
+Schema names are never defaulted here. They come from the bundle: jobs get
+them as command-line arguments, the pipeline through its ``configuration:``
+block. A missing one raises instead of falling back to a guess, because in a
+workspace where you own prod as well as dev, a fallback to the prod name
+would not fail on permissions: it would quietly write to prod.
 
 Usage:
-    from ferry_lakehouse.config.settings import config
+    from ferry_lakehouse.config.settings import GEO, INGEST, Tables
 
-    # Get a fully-qualified table name
-    bronze_table = config.catalog.bronze("bronze_ais_positions")
-    # "ferrylakehouse.bronze.bronze_ais_positions" — bronze is shared by dev and prod
+    tables = Tables(catalog="ferrylakehouse", bronze_schema="bronze")
+    tables.bronze(INGEST.bronze_table)  # "ferrylakehouse.bronze.bronze_ais_positions"
 
-Environment awareness comes from the bundle, not from this file. Jobs pass
-catalog/schema as command-line arguments; DLT pipelines pass them through the
-pipeline's `configuration:` block. Either way the values reach `config.override(...)`.
-
-The defaults below are the PROD names on purpose. A forgotten override then
-fails loudly on permissions rather than silently writing into — or reading
-from — someone's personal dev sandbox.
+    # In a pipeline source file:
+    tables = Tables.from_conf(spark.conf)
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import date
+from typing import Protocol
+
+
+class _Conf(Protocol):
+    def get(self, key: str, default: str) -> str: ...
 
 
 @dataclass(frozen=True)
-class CatalogConfig:
+class Tables:
     """
-    Unity Catalog namespace configuration.
+    Fully qualified table names in one catalog.
 
-    One catalog (ferrylakehouse) holds ALL schemas. Dev and prod differ only in
-    schema names:
-        prod → bronze / silver / gold
-        dev  → bronze / <user>_silver / <user>_gold
-
-    Bronze is shared: the pipeline reads the same bronze in both targets. Only
-    a test run of the NOAA backfill in dev writes to <user>_bronze.
+    ``catalog`` and ``bronze_schema`` are always needed. ``silver_schema`` and
+    ``gold_schema`` only by the pipeline; asking for a silver or gold table
+    without them raises.
     """
 
-    catalog: str = "ferrylakehouse"
-    bronze_schema: str = "bronze"
-    silver_schema: str = "silver"
-    gold_schema: str = "gold"
+    catalog: str
+    bronze_schema: str
+    silver_schema: str | None = None
+    gold_schema: str | None = None
+    raw_volume: str = "raw_ais"
+
+    def __post_init__(self) -> None:
+        # An unset job or pipeline parameter arrives as "", which would build "catalog..table".
+        for name in ("catalog", "bronze_schema", "silver_schema", "gold_schema"):
+            value = getattr(self, name)
+            if value == "" or (value is None and name in ("catalog", "bronze_schema")):
+                raise ValueError(f"{name} is not set; it comes from the bundle (databricks.yml)")
+
+    @classmethod
+    def from_conf(cls, conf: _Conf) -> Tables:
+        """From the pipeline's ``configuration:`` block, as ``spark.conf``."""
+        return cls(
+            catalog=conf.get("catalog", ""),
+            bronze_schema=conf.get("bronze_schema", ""),
+            silver_schema=conf.get("silver_schema", ""),
+            gold_schema=conf.get("gold_schema", ""),
+        )
 
     def bronze(self, table: str) -> str:
-        """Fully-qualified bronze table name: ferrylakehouse.<bronze_schema>.<table>"""
         return f"{self.catalog}.{self.bronze_schema}.{table}"
 
     def silver(self, table: str) -> str:
-        """Fully-qualified silver table name."""
-        return f"{self.catalog}.{self.silver_schema}.{table}"
+        return f"{self.catalog}.{self._required(self.silver_schema, 'silver_schema')}.{table}"
 
     def gold(self, table: str) -> str:
-        """Fully-qualified gold table name."""
-        return f"{self.catalog}.{self.gold_schema}.{table}"
+        return f"{self.catalog}.{self._required(self.gold_schema, 'gold_schema')}.{table}"
 
+    @property
+    def raw_volume_name(self) -> str:
+        """Volume where the backfill stages NOAA archives, for CREATE VOLUME IF NOT EXISTS."""
+        return f"{self.catalog}.{self.bronze_schema}.{self.raw_volume}"
 
-@dataclass(frozen=True)
-class PathConfig:
-    """
-    Storage paths for raw data.
+    @property
+    def raw_volume_path(self) -> str:
+        """The same volume as a filesystem path."""
+        return f"/Volumes/{self.catalog}/{self.bronze_schema}/{self.raw_volume}"
 
-    Raw AIS archives land in a UC Volume under the bronze schema. Resolved
-    per-environment at runtime, so dev users stage downloads in their own
-    <user>_bronze volume and prod stages in the shared bronze volume.
-    """
-
-    raw_volume: str = "raw_ais"
-
-    def volume_name(self, catalog: str, bronze_schema: str) -> str:
-        """Three-part volume identifier, for CREATE VOLUME IF NOT EXISTS."""
-        return f"{catalog}.{bronze_schema}.{self.raw_volume}"
-
-    def volume_path(self, catalog: str, bronze_schema: str) -> str:
-        """Filesystem path to the volume, for open()/urlretrieve()."""
-        return f"/Volumes/{catalog}/{bronze_schema}/{self.raw_volume}"
+    @staticmethod
+    def _required(value: str | None, name: str) -> str:
+        if value is None:
+            raise ValueError(f"{name} is not set; only the pipeline knows the silver and gold schemas")
+        return value
 
 
 @dataclass(frozen=True)
@@ -99,8 +106,8 @@ class AisIngestConfig:
     ``vessel_types`` filters the firehose down to passenger traffic — AIS type
     codes 60-69 are the passenger-vessel block.
 
-    Writes are idempotent per day (Delta ``replaceWhere`` on ``ais_date``), so
-    re-running a date range replaces those days instead of duplicating them.
+    The backfill job skips days already in bronze, and replaces a day (Delta
+    ``replaceWhere`` on ``ais_date``) only when asked to, never duplicating it.
     """
 
     base_url: str = "https://coast.noaa.gov/htdata/CMSP/AISDataHandler"
@@ -152,68 +159,5 @@ class GeoConfig:
     h3_resolution: int = 9
 
 
-@dataclass(frozen=True)
-class FerryLakehouseConfig:
-    """Top-level project configuration — composition of the sub-configs above."""
-
-    catalog: CatalogConfig = field(default_factory=CatalogConfig)
-    paths: PathConfig = field(default_factory=PathConfig)
-    ingest: AisIngestConfig = field(default_factory=AisIngestConfig)
-    geo: GeoConfig = field(default_factory=GeoConfig)
-
-    @property
-    def raw_volume_name(self) -> str:
-        """Volume identifier for the current catalog + bronze_schema."""
-        return self.paths.volume_name(self.catalog.catalog, self.catalog.bronze_schema)
-
-    @property
-    def raw_volume_path(self) -> str:
-        """Volume filesystem path for the current catalog + bronze_schema."""
-        return self.paths.volume_path(self.catalog.catalog, self.catalog.bronze_schema)
-
-    def override(
-        self,
-        catalog: str | None = None,
-        bronze_schema: str | None = None,
-        silver_schema: str | None = None,
-        gold_schema: str | None = None,
-    ) -> FerryLakehouseConfig:
-        """
-        Return a new config with catalog/schemas overridden at runtime.
-
-        Two callers, both ultimately fed by databricks.yml:
-
-        In a JOB, values arrive as command-line arguments
-        (see ferry_lakehouse.jobs.load_noaa):
-
-            config = config.override(catalog=args.catalog, bronze_schema=args.bronze_schema)
-
-        In a DLT pipeline, widgets do not exist — values arrive through the
-        pipeline's `configuration:` block and are read from the Spark conf:
-
-            config = config.override(
-                catalog=spark.conf.get("catalog", ""),
-                bronze_schema=spark.conf.get("bronze_schema", ""),
-            )
-
-        This is the ONLY thing that makes a job or pipeline dev/prod aware. Empty
-        strings count as "not supplied", so an unset parameter falls back to the
-        default rather than producing a table name with an empty schema segment.
-        """
-        new_catalog = CatalogConfig(
-            catalog=catalog or self.catalog.catalog,
-            bronze_schema=bronze_schema or self.catalog.bronze_schema,
-            silver_schema=silver_schema or self.catalog.silver_schema,
-            gold_schema=gold_schema or self.catalog.gold_schema,
-        )
-        return FerryLakehouseConfig(
-            catalog=new_catalog,
-            paths=self.paths,
-            ingest=self.ingest,
-            geo=self.geo,
-        )
-
-
-# Default config instance — importable from anywhere as:
-#   from ferry_lakehouse.config.settings import config
-config = FerryLakehouseConfig()
+INGEST = AisIngestConfig()
+GEO = GeoConfig()

@@ -31,12 +31,14 @@ import sys
 
 from databricks.connect import DatabricksSession
 
-from ferry_lakehouse.config.settings import config
+from ferry_lakehouse.config.settings import INGEST, Tables
 from ferry_lakehouse.transforms.bronze import BRONZE_COLUMNS
 
 SOURCE = "ferryfetch_test.default.bronze_ais_ferry_passenger"
-TARGET = config.catalog.bronze(config.ingest.bronze_table)
-SCHEMA = f"{config.catalog.catalog}.{config.catalog.bronze_schema}"
+# The shared bronze of every target (bronze_schema in databricks.yml).
+TABLES = Tables(catalog="ferrylakehouse", bronze_schema="bronze")
+TARGET = TABLES.bronze(INGEST.bronze_table)
+SCHEMA = f"{TABLES.catalog}.{TABLES.bronze_schema}"
 
 # The legacy table stores base_date_time as 'YYYY-MM-DD HH:MM:SS', so the day is its first 10 characters.
 AIS_DATE = "to_date(substr(base_date_time, 1, 10))"
@@ -44,7 +46,7 @@ AIS_DATE = "to_date(substr(base_date_time, 1, 10))"
 
 def source_url_sql(ais_date: str) -> str:
     """SQL for the NOAA archive URL of a day. Same URL as AisIngestConfig.url_for for 2025 and later."""
-    base = config.ingest.base_url
+    base = INGEST.base_url
     return (
         f"concat('{base}/', date_format({ais_date}, 'yyyy'), "
         f"'/ais-', date_format({ais_date}, 'yyyy-MM-dd'), '.csv.zst')"
@@ -113,7 +115,7 @@ def main() -> int:
             print(f"{TARGET} already exists. Bronze is never overwritten; nothing copied.", file=sys.stderr)
             return 1
         first_year = spark.sql(f"SELECT year(min({AIS_DATE})) FROM {SOURCE}").first()[0]
-        if first_year < config.ingest.zst_from_year:
+        if first_year < INGEST.zst_from_year:
             print(f"source starts in {first_year}; _source_url assumes .zst archives", file=sys.stderr)
             return 1
 

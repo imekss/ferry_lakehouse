@@ -48,11 +48,12 @@ while DLT still resolves the silver → gold dependency as a single graph.
 
 ### Never hardcode a schema
 
-`src/ferry_lakehouse/config/settings.py` is the single source of catalog/schema
-names. Its defaults are the **prod** names, so a forgotten parameter fails on
-permissions instead of quietly reading or writing someone's dev sandbox. Jobs
-supply overrides as command-line arguments, pipelines through their `configuration:` block;
-both land in `config.override(...)`.
+Schema names come from the bundle only: jobs get them as command-line
+arguments, the pipeline through its `configuration:` block, and both build
+table names with `Tables` in `src/ferry_lakehouse/config/settings.py`. There are
+no default schema names. A missing one raises, because a fallback to the prod
+name would not fail on permissions for someone who owns prod: it would quietly
+write to prod.
 
 ### Logic lives in the package, no notebooks
 

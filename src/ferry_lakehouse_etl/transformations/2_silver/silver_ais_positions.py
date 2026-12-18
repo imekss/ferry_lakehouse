@@ -9,18 +9,14 @@ stops the update if the cleaning logic ever regresses.
 
 from pyspark import pipelines as dp
 
-from ferry_lakehouse.config.settings import config
+from ferry_lakehouse.config.settings import GEO, INGEST, Tables
 from ferry_lakehouse.transforms.silver import clean_positions
 
-config = config.override(
-    catalog=spark.conf.get("catalog", ""),
-    bronze_schema=spark.conf.get("bronze_schema", ""),
-    silver_schema=spark.conf.get("silver_schema", ""),
-)
+tables = Tables.from_conf(spark.conf)
 
 
 @dp.materialized_view(
-    name=config.catalog.silver("silver_ais_positions"),
+    name=tables.silver("silver_ais_positions"),
     comment="Typed, de-duplicated passenger-vessel AIS positions in Puget Sound.",
     cluster_by=["ais_date", "mmsi"],
 )
@@ -28,5 +24,5 @@ config = config.override(
 @dp.expect_or_fail("has_timestamp", "base_date_time IS NOT NULL")
 @dp.expect("plausible_speed", "sog IS NULL OR sog < 45")  # warn only: fastest WSF vessels do ~18-25 kn
 def silver_ais_positions():
-    bronze = spark.read.table(config.catalog.bronze(config.ingest.bronze_table))
-    return clean_positions(bronze, config.geo.area)
+    bronze = spark.read.table(tables.bronze(INGEST.bronze_table))
+    return clean_positions(bronze, GEO.area)

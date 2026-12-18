@@ -32,22 +32,19 @@ Current datasets:
 
 Catalog and schema come from the pipeline's `configuration:` block (set per
 target in `databricks.yml`). `dbutils.widgets` does **not** exist inside DLT —
-read the Spark conf instead, and always name tables through the config object:
+read the Spark conf instead, and always name tables through `Tables`. A missing
+key raises instead of falling back to a schema name:
 
 ```python
 from pyspark import pipelines as dp
-from ferry_lakehouse.config.settings import config
+from ferry_lakehouse.config.settings import Tables
 
-config = config.override(
-    catalog=spark.conf.get("catalog", ""),
-    silver_schema=spark.conf.get("silver_schema", ""),
-    gold_schema=spark.conf.get("gold_schema", ""),
-)
+tables = Tables.from_conf(spark.conf)
 
 
-@dp.materialized_view(name=config.catalog.gold("gold_ferry_trips"))
+@dp.materialized_view(name=tables.gold("gold_ferry_trips"))
 def gold_ferry_trips():
-    return spark.read.table(config.catalog.silver("silver_ports_wsf"))
+    return spark.read.table(tables.silver("silver_ports_wsf"))
 ```
 
 The fully-qualified `name=` is what lets one pipeline write to both the silver
