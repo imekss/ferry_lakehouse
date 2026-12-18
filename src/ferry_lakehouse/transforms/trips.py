@@ -13,6 +13,14 @@ The method is "gaps and islands":
 Gaps longer than ``max_trip_minutes`` are dropped: those are coverage gaps or
 a vessel out of service overnight, not crossings.
 
+``ferry_trips`` then adds what a reader of the trips needs: the route, the
+straight-line distance and speed, and drops trips too fast to be real.
+
+Dates are WSF **service dates**: the Pacific date of departure, with the day
+starting at 3 a.m. A sailing at 1 a.m. belongs to the evening before, as in
+WSF's timetables. In 2025, 2 a.m. was the quietest hour: 143 departures of
+150,000.
+
 Everything is partitioned by ``mmsi``, so the window work shuffles once and
 each vessel is processed independently — there are only a few dozen ferries,
 so partitions are small and evenly sized.
@@ -20,10 +28,29 @@ so partitions are small and evenly sized.
 
 from __future__ import annotations
 
-from pyspark.sql import DataFrame, Window
+from pyspark.sql import Column, DataFrame, Window
 from pyspark.sql import functions as F
 
-from ferry_lakehouse.transforms.geo import haversine_m
+from ferry_lakehouse.transforms.geo import METRES_PER_NAUTICAL_MILE, haversine_m
+
+SERVICE_TIME_ZONE = "America/Los_Angeles"
+SERVICE_DAY_START_HOUR = 3
+
+TRIP_COLUMNS = [
+    "mmsi",
+    "vessel_name",
+    "route",
+    "from_terminal_id",
+    "from_terminal_name",
+    "to_terminal_id",
+    "to_terminal_name",
+    "departed_at",
+    "arrived_at",
+    "duration_minutes",
+    "distance_km",
+    "speed_knots",
+    "service_date",
+]
 
 _AT_SEA = -1
 
@@ -86,7 +113,7 @@ def sessionize_trips(
 
     Output columns: mmsi, vessel_name, from_terminal_id, from_terminal_name,
     to_terminal_id, to_terminal_name, departed_at, arrived_at,
-    duration_minutes, trip_date.
+    duration_minutes, service_date.
     """
     visits = terminal_visits(tag_terminal(positions, terminals, radius_m))
 
@@ -107,5 +134,66 @@ def sessionize_trips(
         trips.where(F.col("to_terminal_id").isNotNull() & (F.col("from_terminal_id") != F.col("to_terminal_id")))
         .withColumn("duration_minutes", F.round(duration_minutes, 1))
         .where((F.col("duration_minutes") > 0) & (F.col("duration_minutes") <= max_trip_minutes))
-        .withColumn("trip_date", F.to_date("departed_at"))
+        .withColumn("service_date", service_date("departed_at"))
+    )
+
+
+def service_date(column: str) -> Column:
+    """
+    The WSF service date of the timestamp ``column``: Pacific date, the day starting at 3 a.m.
+
+    ``convert_timezone`` gives the Pacific wall-clock time whatever the Spark
+    session time zone is, so the date does not depend on cluster settings.
+    """
+    pacific = F.expr(f"convert_timezone('{SERVICE_TIME_ZONE}', `{column}`)")
+    return F.to_date(pacific - F.expr(f"INTERVAL {SERVICE_DAY_START_HOUR} HOURS"))
+
+
+def ferry_trips(
+    positions: DataFrame,
+    terminals: DataFrame,
+    routes: DataFrame,
+    radius_m: float,
+    max_trip_minutes: int,
+    max_trip_knots: float,
+) -> DataFrame:
+    """
+    Trips with their route, straight-line distance and speed; trips faster than
+    ``max_trip_knots`` are dropped.
+
+    ``routes`` holds one row per leg: route, terminal_a_id, terminal_b_id, in
+    either direction. A trip that is no leg of any route has a NULL route: a
+    vessel moving between routes or going to maintenance.
+    """
+    trips = sessionize_trips(positions, terminals, radius_m, max_trip_minutes)
+
+    def end(prefix: str) -> DataFrame:
+        return terminals.select(
+            F.col("terminal_id").alias(f"{prefix}_terminal_id"),
+            F.col("latitude").alias(f"_{prefix}_lat"),
+            F.col("longitude").alias(f"_{prefix}_lon"),
+        )
+
+    legs = routes.select(
+        F.least("terminal_a_id", "terminal_b_id").alias("_leg_low"),
+        F.greatest("terminal_a_id", "terminal_b_id").alias("_leg_high"),
+        F.col("route"),
+    )
+    on_leg = (F.least("from_terminal_id", "to_terminal_id") == F.col("_leg_low")) & (
+        F.greatest("from_terminal_id", "to_terminal_id") == F.col("_leg_high")
+    )
+
+    metres = haversine_m(F.col("_from_lat"), F.col("_from_lon"), F.col("_to_lat"), F.col("_to_lon"))
+    hours = (F.unix_timestamp("arrived_at") - F.unix_timestamp("departed_at")) / 3600.0
+    knots = metres / METRES_PER_NAUTICAL_MILE / hours
+
+    return (
+        trips.join(F.broadcast(end("from")), "from_terminal_id")
+        .join(F.broadcast(end("to")), "to_terminal_id")
+        .withColumn("_knots", knots)
+        .where(F.col("_knots") <= max_trip_knots)
+        .join(F.broadcast(legs), on_leg, "left")
+        .withColumn("distance_km", F.round(metres / 1000, 2))
+        .withColumn("speed_knots", F.round("_knots", 1))
+        .select(TRIP_COLUMNS)
     )

@@ -13,7 +13,7 @@ using Auto Loader.
 ## Layout
 
 - `transformations/1_bronze/`: continuously-arriving raw sources (none yet).
-- `transformations/2_silver/`: cleaned positions, and the WSF vessels and terminals.
+- `transformations/2_silver/`: cleaned positions, and the WSF vessels, terminals and routes.
 - `transformations/3_gold/`: sessionized trips, enriched for analytics.
 
 By convention every dataset is a separate file, and each file is thin wiring:
@@ -26,8 +26,9 @@ Current datasets:
 |---|---|---|
 | `2_silver/silver_wsf_vessels.py` | `silver_wsf_vessels` | `reference.load_wsf_vessels` |
 | `2_silver/silver_wsf_terminals.py` | `silver_wsf_terminals` | `reference.load_wsf_terminals` |
+| `2_silver/silver_wsf_routes.py` | `silver_wsf_routes` | `reference.load_wsf_routes` |
 | `2_silver/silver_wsf_positions.py` | `silver_wsf_positions` | `transforms.silver.wsf_positions` |
-| `3_gold/gold_ferry_trips.py` | `gold_ferry_trips` | `transforms.trips.sessionize_trips` |
+| `3_gold/gold_ferry_trips.py` | `gold_ferry_trips` | `transforms.trips.ferry_trips` |
 
 ## Writing a transformation
 

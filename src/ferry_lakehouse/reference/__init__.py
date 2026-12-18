@@ -1,7 +1,7 @@
 """
-Reference data in Git: the Washington State Ferries fleet and its terminals.
+Reference data in Git: the Washington State Ferries fleet, terminals and routes.
 
-Both lists are small, change rarely and decide what the whole lakehouse is
+The lists are small, change rarely and decide what the whole lakehouse is
 about, so they are CSV files in this package, changed through pull requests,
 rather than fetched at run time.
 
@@ -13,6 +13,12 @@ rather than fetched at run time.
 ``wsf_terminals.csv``
     The 20 terminals with their coordinates, from WSDOT's VesselWatch feed.
     ``scripts/refresh_wsf_terminals.py`` writes the file again from the feed.
+
+``wsf_routes.csv``
+    WSF's routes and the terminal pairs (legs) each one sails, by terminal
+    name. A trip between two terminals that are not a leg of any route is a
+    vessel moving between routes or to maintenance, not a scheduled sailing.
+    Anacortes / Sidney B.C. ran no sailings in 2025 and is listed anyway.
 
 The files ship inside the package, so the pipeline and the tests read the same
 files with no path to configure. Loading checks them: a broken reference file
@@ -29,6 +35,7 @@ from ferry_lakehouse.config.settings import GEO
 
 VESSEL_SCHEMA = "mmsi BIGINT, vessel_name STRING, vessel_class STRING"
 TERMINAL_SCHEMA = "terminal_id BIGINT, terminal_name STRING, latitude DOUBLE, longitude DOUBLE"
+ROUTE_SCHEMA = "route STRING, terminal_a_id BIGINT, terminal_b_id BIGINT"
 
 TERMINAL_COLUMNS = ("terminal_id", "terminal_name", "latitude", "longitude")
 
@@ -77,3 +84,22 @@ def load_wsf_terminals() -> list[tuple[int, str, float, float]]:
         # Silver drops positions outside the area, so trips to such a terminal could never be found.
         raise ValueError(f"wsf_terminals.csv: terminals outside the WSF area: {sorted(set(outside))}")
     return terminals
+
+
+def load_wsf_routes() -> list[tuple[str, int, int]]:
+    """(route, terminal_a_id, terminal_b_id) per leg. Raises on an unknown terminal or a leg listed twice."""
+    ids = {name: terminal_id for terminal_id, name, _, _ in load_wsf_terminals()}
+    legs = []
+    for r in _rows("wsf_routes.csv"):
+        a, b = r["terminal_a"].strip(), r["terminal_b"].strip()
+        unknown = sorted({a, b} - ids.keys())
+        if unknown:
+            raise ValueError(f"wsf_routes.csv: not in wsf_terminals.csv: {unknown}")
+        if a == b:
+            raise ValueError(f"wsf_routes.csv: a leg needs two terminals: {a}")
+        legs.append((r["route"].strip(), ids[a], ids[b]))
+    pairs = [frozenset(leg[1:]) for leg in legs]
+    if len(set(pairs)) != len(pairs):
+        # Each leg must name one route, or a trip would be counted on two.
+        raise ValueError("wsf_routes.csv: a terminal pair appears twice")
+    return legs

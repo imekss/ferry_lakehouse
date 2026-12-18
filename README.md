@@ -13,8 +13,8 @@ same way to dev and prod.
 | Layer  | Schema           | Contents                                                   |
 |--------|------------------|--------------------------------------------------------------|
 | Bronze | `bronze`         | `bronze_ais_positions` — NOAA AIS, passenger vessels (types 60-69), values as landed + lineage columns |
-| Silver | `silver`         | `silver_wsf_positions` — the 21 WSF ferries' positions: typed, de-duplicated, lone spikes dropped; `silver_wsf_vessels`, `silver_wsf_terminals` — the WSF fleet and terminals, from CSV files in Git |
-| Gold   | `gold`           | `gold_ferry_trips` — one row per terminal-to-terminal crossing |
+| Silver | `silver`         | `silver_wsf_positions` — the 21 WSF ferries' positions: typed, de-duplicated, lone spikes dropped; `silver_wsf_vessels`, `silver_wsf_terminals`, `silver_wsf_routes` — the WSF fleet, terminals and routes, from CSV files in Git |
+| Gold   | `gold`           | `gold_ferry_trips` — one row per terminal-to-terminal crossing, with route, distance, speed and Pacific service date |
 
 - **Bronze** is one shared schema for every target. It holds a year of NOAA data, loaded once
   (2025 was copied from the first version of the project, see [docs/legacy.md](docs/legacy.md)),
@@ -72,6 +72,11 @@ How trips are derived (`transforms/trips.py`) — "gaps and islands":
 3. Consecutive visits to *different* terminals are a trip: departs at the last
    ping of one visit, arrives at the first ping of the next. Gaps over 4 h are
    dropped as coverage gaps, not crossings.
+4. Each trip gets its route from `wsf_routes.csv` (NULL for a vessel moving
+   between routes or to maintenance), its straight-line distance and speed. A
+   trip over 25 knots is a ghost position, not a crossing, and is dropped.
+5. `service_date` is the Pacific date of departure, the day starting at 3 a.m.,
+   so a 1 a.m. sailing counts with the evening before, as in WSF's timetables.
 
 ## Project layout
 
@@ -82,7 +87,7 @@ How trips are derived (`transforms/trips.py`) — "gaps and islands":
   - `transforms/bronze.py`: Map both NOAA header styles to one bronze schema, add lineage.
   - `transforms/silver.py`: Types, AIS "not available" sentinels, validity, area filter, dedup, WSF fleet, spikes.
   - `transforms/geo.py`: Great-circle distance, shared by silver and gold.
-  - `reference/`: The WSF fleet (`wsf_vessels.csv`) and terminals (`wsf_terminals.csv`), checked on load.
+  - `reference/`: The WSF fleet, terminals and routes (`wsf_vessels.csv`, `wsf_terminals.csv`, `wsf_routes.csv`), checked on load.
   - `transforms/terminals.py`: Parse the WSF terminal feed, for the refresh script.
   - `transforms/trips.py`: Positions → terminal-to-terminal trips.
 - `src/ferry_lakehouse_etl/`: The DLT pipeline (silver + gold), thin wrappers + expectations.

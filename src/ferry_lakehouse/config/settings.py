@@ -153,12 +153,19 @@ class GeoConfig:
     the one after, faster than this is a bad report and silver drops it. The
     fastest WSF ferries do about 20 knots; in 2025, 99.9% of moves between
     consecutive positions were under 24 knots.
+
+    ``max_trip_knots``: a trip whose straight-line speed between its two
+    terminals is above this is not real (a ghost position several reports
+    long) and gold drops it. In 2025, 99% of trips on every route were under
+    17 knots. It is lower than ``max_speed_knots`` because a whole crossing
+    averages out the noise of single reports.
     """
 
     area: BoundingBox = field(default_factory=lambda: BoundingBox(47.25, 48.75, -123.5, -122.2))
     terminal_radius_m: float = 300.0
     max_trip_minutes: int = 240
     max_speed_knots: float = 40.0
+    max_trip_knots: float = 25.0
 
 
 INGEST = AisIngestConfig()
