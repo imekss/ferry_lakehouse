@@ -36,6 +36,12 @@ variables:
     description: >-
       Schema the NOAA backfill job writes to. Dev writes to a personal sandbox,
       so a test load can never replace days in the shared bronze.
+  warehouse_id:
+    description: >-
+      SQL warehouse that runs the dashboard queries. Found by name; the default
+      is the warehouse of Databricks Free Edition.
+    lookup:
+      warehouse: Serverless Starter Warehouse
   prod_service_principal:
     description: >-
       Application ID of the service principal that deploys and runs prod.

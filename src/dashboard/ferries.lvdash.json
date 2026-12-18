@@ -1,0 +1,1546 @@
+{
+  "datasets": [
+    {
+      "name": "headline",
+      "displayName": "Headline figures",
+      "queryLines": [
+        "SELECT\n",
+        "  (SELECT sum(trips) FROM gold_route_daily) AS sailings,\n",
+        "  (SELECT round(sum(trips) / count(DISTINCT service_date)) FROM gold_route_daily) AS sailings_per_day,\n",
+        "  (SELECT count(DISTINCT mmsi) FROM gold_vessel_daily WHERE trips > 0) AS ferries,\n",
+        "  (SELECT round(sum(distance_km)) FROM gold_vessel_daily) AS distance_km"
+      ]
+    },
+    {
+      "name": "route_days",
+      "displayName": "Sailings per route and day",
+      "queryLines": [
+        "SELECT service_date, route, trips, vessels, avg_duration_minutes, p90_duration_minutes,\n",
+        "       p90_duration_minutes - avg_duration_minutes AS p90_extra_minutes\n",
+        "FROM gold_route_daily"
+      ]
+    },
+    {
+      "name": "routes",
+      "displayName": "Route summary",
+      "queryLines": [
+        "SELECT\n",
+        "  route,\n",
+        "  round(avg(trips), 1) AS sailings_per_day,\n",
+        "  round(avg(CASE WHEN month(service_date) IN (6, 7, 8) THEN trips END), 1) AS summer_sailings_per_day,\n",
+        "  round(avg(CASE WHEN month(service_date) IN (12, 1, 2) THEN trips END), 1) AS winter_sailings_per_day,\n",
+        "  round(avg(vessels), 1) AS boats_per_day,\n",
+        "  round(sum(avg_duration_minutes * trips) / sum(trips), 1) AS avg_crossing_minutes,\n",
+        "  round(avg(p90_duration_minutes), 1) AS p90_crossing_minutes\n",
+        "FROM gold_route_daily\n",
+        "GROUP BY route"
+      ]
+    },
+    {
+      "name": "departures_by_hour",
+      "displayName": "Departures by hour",
+      "queryLines": [
+        "-- Average departures per day in each Pacific hour, over the complete service days.\n",
+        "SELECT\n",
+        "  route,\n",
+        "  hour(convert_timezone('America/Los_Angeles', departed_at)) AS pacific_hour,\n",
+        "  count(*) / (SELECT count(DISTINCT service_date) FROM gold_route_daily) AS departures_per_day\n",
+        "FROM gold_ferry_trips\n",
+        "WHERE route IS NOT NULL\n",
+        "  AND service_date IN (SELECT service_date FROM gold_route_daily)\n",
+        "GROUP BY ALL"
+      ]
+    },
+    {
+      "name": "fleet",
+      "displayName": "Fleet summary",
+      "queryLines": [
+        "SELECT\n",
+        "  vessel_name,\n",
+        "  vessel_class,\n",
+        "  mode(main_route) AS usual_route,\n",
+        "  count(*) AS days_reporting,\n",
+        "  count_if(trips > 0) AS days_sailing,\n",
+        "  sum(trips) AS sailings,\n",
+        "  round(sum(distance_km)) AS distance_km\n",
+        "FROM gold_vessel_daily\n",
+        "GROUP BY vessel_name, vessel_class"
+      ]
+    },
+    {
+      "name": "fleet_days",
+      "displayName": "Ferries sailing per day",
+      "queryLines": [
+        "SELECT service_date, 'Sailing' AS status, count_if(trips > 0) AS ferries FROM gold_vessel_daily GROUP BY service_date\n",
+        "UNION ALL\n",
+        "SELECT service_date, 'Reporting, not sailing', count_if(trips = 0) FROM gold_vessel_daily GROUP BY service_date"
+      ]
+    },
+    {
+      "name": "quality",
+      "displayName": "Data quality per loaded day",
+      "queryLines": [
+        "SELECT ais_date, bronze_rows, fleet_bronze_rows, wsf_positions, fleet_rows_kept_pct, vessels_reporting\n",
+        "FROM gold_data_quality_daily"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "overview",
+      "displayName": "2025 at a glance",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layout": [
+        {
+          "widget": {
+            "name": "intro",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Washington State Ferries in 2025\n",
+                "Every crossing of the 21 WSF ferries in 2025, found in the AIS positions the vessels broadcast (public data from NOAA). A day is a WSF service day: 3 a.m. to 3 a.m. Pacific time. The first and last days of the year, which the data covers only in part, are left out."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "sailings",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "headline",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "sum(sailings)",
+                      "expression": "SUM(`sailings`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(sailings)",
+                  "displayName": "Sailings in 2025",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Sailings in 2025"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "ferries",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "headline",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "sum(ferries)",
+                      "expression": "SUM(`ferries`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(ferries)",
+                  "displayName": "Ferries in service",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Ferries in service"
+              }
+            }
+          },
+          "position": {
+            "x": 2,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "distance",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "headline",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "sum(distance_km)",
+                      "expression": "SUM(`distance_km`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(distance_km)",
+                  "displayName": "Kilometres sailed",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Kilometres sailed"
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 2,
+            "width": 2,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "daily_sailings",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "route_days",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "service_date",
+                      "expression": "`service_date`"
+                    },
+                    {
+                      "name": "sum(trips)",
+                      "expression": "SUM(`trips`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "service_date",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Service day",
+                  "axis": {
+                    "title": "Service day"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(trips)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Sailings",
+                  "axis": {
+                    "title": "Sailings"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Sailings per day, all routes"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "route_sailings",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "route_days",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "avg(trips)",
+                      "expression": "AVG(`trips`)"
+                    },
+                    {
+                      "name": "route",
+                      "expression": "`route`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "avg(trips)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Sailings per day",
+                  "axis": {
+                    "title": "Sailings per day"
+                  }
+                },
+                "y": {
+                  "fieldName": "route",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Route",
+                  "axis": {
+                    "title": "Route"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Which routes sail most? Sailings per day"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 11,
+            "width": 3,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "weekly_by_route",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "route_days",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "weekly(service_date)",
+                      "expression": "DATE_TRUNC(\"WEEK\", `service_date`)"
+                    },
+                    {
+                      "name": "sum(trips)",
+                      "expression": "SUM(`trips`)"
+                    },
+                    {
+                      "name": "route",
+                      "expression": "`route`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "weekly(service_date)",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Week",
+                  "axis": {
+                    "title": "Week"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(trips)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Sailings",
+                  "axis": {
+                    "title": "Sailings"
+                  }
+                },
+                "color": {
+                  "fieldName": "route",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Route"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Summer adds sailings on some routes: sailings per week"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 11,
+            "width": 3,
+            "height": 7
+          }
+        }
+      ]
+    },
+    {
+      "name": "routes",
+      "displayName": "Routes",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layout": [
+        {
+          "widget": {
+            "name": "route_table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "routes",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "name": "route",
+                      "expression": "`route`"
+                    },
+                    {
+                      "name": "sailings_per_day",
+                      "expression": "`sailings_per_day`"
+                    },
+                    {
+                      "name": "summer_sailings_per_day",
+                      "expression": "`summer_sailings_per_day`"
+                    },
+                    {
+                      "name": "winter_sailings_per_day",
+                      "expression": "`winter_sailings_per_day`"
+                    },
+                    {
+                      "name": "boats_per_day",
+                      "expression": "`boats_per_day`"
+                    },
+                    {
+                      "name": "avg_crossing_minutes",
+                      "expression": "`avg_crossing_minutes`"
+                    },
+                    {
+                      "name": "p90_crossing_minutes",
+                      "expression": "`p90_crossing_minutes`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "route",
+                    "displayName": "Route",
+                    "title": "Route",
+                    "type": "string",
+                    "order": 100000,
+                    "visible": true,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "string"
+                  },
+                  {
+                    "fieldName": "sailings_per_day",
+                    "displayName": "Sailings per day",
+                    "title": "Sailings per day",
+                    "type": "float",
+                    "order": 100001,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0.0"
+                  },
+                  {
+                    "fieldName": "summer_sailings_per_day",
+                    "displayName": "Summer (Jun-Aug)",
+                    "title": "Summer (Jun-Aug)",
+                    "type": "float",
+                    "order": 100002,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0.0"
+                  },
+                  {
+                    "fieldName": "winter_sailings_per_day",
+                    "displayName": "Winter (Dec-Feb)",
+                    "title": "Winter (Dec-Feb)",
+                    "type": "float",
+                    "order": 100003,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0.0"
+                  },
+                  {
+                    "fieldName": "boats_per_day",
+                    "displayName": "Boats per day",
+                    "title": "Boats per day",
+                    "type": "float",
+                    "order": 100004,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0.0"
+                  },
+                  {
+                    "fieldName": "avg_crossing_minutes",
+                    "displayName": "Average crossing (min)",
+                    "title": "Average crossing (min)",
+                    "type": "float",
+                    "order": 100005,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0.0"
+                  },
+                  {
+                    "fieldName": "p90_crossing_minutes",
+                    "displayName": "Slowest 10% (min)",
+                    "title": "Slowest 10% (min)",
+                    "type": "float",
+                    "order": 100006,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0.0"
+                  }
+                ]
+              },
+              "allowHTMLByDefault": false,
+              "condensed": true,
+              "invisibleColumns": [],
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "withRowNumber": false,
+              "frame": {
+                "showTitle": true,
+                "title": "Routes in 2025"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 5
+          }
+        },
+        {
+          "widget": {
+            "name": "by_hour",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "departures_by_hour",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "pacific_hour",
+                      "expression": "`pacific_hour`"
+                    },
+                    {
+                      "name": "sum(departures_per_day)",
+                      "expression": "SUM(`departures_per_day`)"
+                    },
+                    {
+                      "name": "route",
+                      "expression": "`route`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "pacific_hour",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Hour (Pacific)",
+                  "axis": {
+                    "title": "Hour (Pacific)"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(departures_per_day)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Departures per day",
+                  "axis": {
+                    "title": "Departures per day"
+                  }
+                },
+                "color": {
+                  "fieldName": "route",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Route"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "When do the ferries leave? Departures per day by Pacific hour"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 6,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "reliability",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "route_days",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "monthly(service_date)",
+                      "expression": "DATE_TRUNC(\"MONTH\", `service_date`)"
+                    },
+                    {
+                      "name": "avg(p90_extra_minutes)",
+                      "expression": "AVG(`p90_extra_minutes`)"
+                    },
+                    {
+                      "name": "route",
+                      "expression": "`route`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "monthly(service_date)",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Month",
+                  "axis": {
+                    "title": "Month"
+                  }
+                },
+                "y": {
+                  "fieldName": "avg(p90_extra_minutes)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Minutes over the average",
+                  "axis": {
+                    "title": "Minutes over the average"
+                  }
+                },
+                "color": {
+                  "fieldName": "route",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Route"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "How much longer the slowest 10% of crossings take (minutes over the average)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 12,
+            "width": 6,
+            "height": 7
+          }
+        }
+      ]
+    },
+    {
+      "name": "fleet",
+      "displayName": "Fleet",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layout": [
+        {
+          "widget": {
+            "name": "days_sailing",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "fleet",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "sum(days_sailing)",
+                      "expression": "SUM(`days_sailing`)"
+                    },
+                    {
+                      "name": "vessel_name",
+                      "expression": "`vessel_name`"
+                    },
+                    {
+                      "name": "vessel_class",
+                      "expression": "`vessel_class`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(days_sailing)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Days with at least one sailing",
+                  "axis": {
+                    "title": "Days with at least one sailing"
+                  }
+                },
+                "y": {
+                  "fieldName": "vessel_name",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Ferry",
+                  "axis": {
+                    "title": "Ferry"
+                  }
+                },
+                "color": {
+                  "fieldName": "vessel_class",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Class"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Days in service per ferry"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 3,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "distance_per_ferry",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "fleet",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "sum(distance_km)",
+                      "expression": "SUM(`distance_km`)"
+                    },
+                    {
+                      "name": "vessel_name",
+                      "expression": "`vessel_name`"
+                    },
+                    {
+                      "name": "vessel_class",
+                      "expression": "`vessel_class`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(distance_km)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Kilometres",
+                  "axis": {
+                    "title": "Kilometres"
+                  }
+                },
+                "y": {
+                  "fieldName": "vessel_name",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Ferry",
+                  "axis": {
+                    "title": "Ferry"
+                  }
+                },
+                "color": {
+                  "fieldName": "vessel_class",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Class"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Kilometres sailed per ferry"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 0,
+            "width": 3,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "fleet_days",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "fleet_days",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "service_date",
+                      "expression": "`service_date`"
+                    },
+                    {
+                      "name": "sum(ferries)",
+                      "expression": "SUM(`ferries`)"
+                    },
+                    {
+                      "name": "status",
+                      "expression": "`status`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "service_date",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Service day",
+                  "axis": {
+                    "title": "Service day"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(ferries)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Ferries",
+                  "axis": {
+                    "title": "Ferries"
+                  }
+                },
+                "color": {
+                  "fieldName": "status",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Status"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Ferries sailing, and ferries reporting without sailing, per day"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 8,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "fleet_table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "fleet",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "name": "vessel_name",
+                      "expression": "`vessel_name`"
+                    },
+                    {
+                      "name": "vessel_class",
+                      "expression": "`vessel_class`"
+                    },
+                    {
+                      "name": "usual_route",
+                      "expression": "`usual_route`"
+                    },
+                    {
+                      "name": "days_reporting",
+                      "expression": "`days_reporting`"
+                    },
+                    {
+                      "name": "days_sailing",
+                      "expression": "`days_sailing`"
+                    },
+                    {
+                      "name": "sailings",
+                      "expression": "`sailings`"
+                    },
+                    {
+                      "name": "distance_km",
+                      "expression": "`distance_km`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "vessel_name",
+                    "displayName": "Ferry",
+                    "title": "Ferry",
+                    "type": "string",
+                    "order": 100000,
+                    "visible": true,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "string"
+                  },
+                  {
+                    "fieldName": "vessel_class",
+                    "displayName": "Class",
+                    "title": "Class",
+                    "type": "string",
+                    "order": 100001,
+                    "visible": true,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "string"
+                  },
+                  {
+                    "fieldName": "usual_route",
+                    "displayName": "Usual route",
+                    "title": "Usual route",
+                    "type": "string",
+                    "order": 100002,
+                    "visible": true,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "string"
+                  },
+                  {
+                    "fieldName": "days_reporting",
+                    "displayName": "Days reporting",
+                    "title": "Days reporting",
+                    "type": "integer",
+                    "order": 100003,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "days_sailing",
+                    "displayName": "Days sailing",
+                    "title": "Days sailing",
+                    "type": "integer",
+                    "order": 100004,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "sailings",
+                    "displayName": "Sailings",
+                    "title": "Sailings",
+                    "type": "integer",
+                    "order": 100005,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "distance_km",
+                    "displayName": "Kilometres",
+                    "title": "Kilometres",
+                    "type": "integer",
+                    "order": 100006,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0"
+                  }
+                ]
+              },
+              "allowHTMLByDefault": false,
+              "condensed": true,
+              "invisibleColumns": [],
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "withRowNumber": false,
+              "frame": {
+                "showTitle": true,
+                "title": "The fleet in 2025"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 14,
+            "width": 6,
+            "height": 9
+          }
+        }
+      ]
+    },
+    {
+      "name": "quality",
+      "displayName": "Data quality",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layout": [
+        {
+          "widget": {
+            "name": "quality_intro",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Can these numbers be trusted?\n",
+                "One row per day loaded from NOAA (UTC days). Bronze holds every passenger vessel; silver keeps the 21 WSF ferries, without duplicates, unreadable rows, positions outside Puget Sound and lone positions far off a ferry's track. A day with few ferries reporting has fewer sailings because of missing data, not missing ferries."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kept",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "quality",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "ais_date",
+                      "expression": "`ais_date`"
+                    },
+                    {
+                      "name": "avg(fleet_rows_kept_pct)",
+                      "expression": "AVG(`fleet_rows_kept_pct`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "ais_date",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Day (UTC)",
+                  "axis": {
+                    "title": "Day (UTC)"
+                  }
+                },
+                "y": {
+                  "fieldName": "avg(fleet_rows_kept_pct)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "% kept",
+                  "axis": {
+                    "title": "% kept"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Share of the fleet's bronze rows kept in silver (%)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "reporting",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "quality",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "ais_date",
+                      "expression": "`ais_date`"
+                    },
+                    {
+                      "name": "sum(vessels_reporting)",
+                      "expression": "SUM(`vessels_reporting`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "ais_date",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Day (UTC)",
+                  "axis": {
+                    "title": "Day (UTC)"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(vessels_reporting)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Ferries",
+                  "axis": {
+                    "title": "Ferries"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Ferries reporting a position"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 3,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "positions",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "quality",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "ais_date",
+                      "expression": "`ais_date`"
+                    },
+                    {
+                      "name": "sum(wsf_positions)",
+                      "expression": "SUM(`wsf_positions`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "ais_date",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Day (UTC)",
+                  "axis": {
+                    "title": "Day (UTC)"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(wsf_positions)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Positions",
+                  "axis": {
+                    "title": "Positions"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "WSF positions kept per day"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 8,
+            "width": 6,
+            "height": 6
+          }
+        }
+      ]
+    }
+  ]
+}

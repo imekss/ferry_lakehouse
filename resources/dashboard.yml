@@ -1,0 +1,12 @@
+# The AI/BI dashboard on the gold tables. Its queries name the tables without
+# a catalog or schema, so the same file reads dev gold in dev and prod gold in
+# prod.
+
+resources:
+  dashboards:
+    ferries:
+      display_name: Washington State Ferries 2025
+      file_path: ../src/dashboard/ferries.lvdash.json
+      warehouse_id: ${var.warehouse_id}
+      dataset_catalog: ${var.catalog}
+      dataset_schema: ${resources.schemas.gold.name}

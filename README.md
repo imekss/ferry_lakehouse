@@ -27,6 +27,14 @@ same way to dev and prod.
 - The target workspace is taken from your active Databricks CLI profile (`~/.databrickscfg`),
   not hardcoded, so the same bundle can deploy anywhere.
 
+### Dashboard
+
+`Washington State Ferries 2025` is an AI/BI dashboard deployed with the
+bundle, on the gold tables: the year at a glance, the routes (sailings,
+summer and winter, departures by hour, crossing times), the fleet, and data
+quality. Its queries name tables without a schema, so dev shows dev gold and
+prod shows prod gold. `databricks bundle summary` gives its URL.
+
 ### Ingest vs. transform
 
 Resources are chosen per source, by how the data actually arrives:
@@ -92,7 +100,8 @@ How trips are derived (`transforms/trips.py`) — "gaps and islands":
   - `transforms/trips.py`: Positions → terminal-to-terminal trips.
   - `transforms/marts.py`: Trips → daily tables per route, per ferry, and data quality.
 - `src/ferry_lakehouse_etl/`: The DLT pipeline (silver + gold), thin wrappers + expectations.
-- `resources/`: Bundle resource definitions (silver and gold schemas, pipeline, job).
+- `resources/`: Bundle resource definitions (silver and gold schemas, pipeline, job, dashboard).
+- `src/dashboard/ferries.lvdash.json`: The AI/BI dashboard on the gold tables.
 - `scripts/copy_legacy_bronze.py`: The one-off copy of the 2025 bronze from the first version.
 - `scripts/refresh_wsf_terminals.py`: Write `wsf_terminals.csv` again from the WSDOT feed.
 - `docs/legacy.md`: The first version's notebooks and tables, and what replaced them.
@@ -247,6 +256,10 @@ Databricks secret is stored in GitHub.
    load new days; leave them out and prod can only read bronze. The service
    principal creates and owns the `silver` and `gold` schemas, and the bundle
    lets everyone in the account read them.
+
+   The service principal also needs **Can use** on the SQL warehouse
+   (Serverless Starter Warehouse): the deploy finds it by name and attaches
+   the dashboard to it.
 
 4. **GitHub.** In Settings → Environments, create `production` and limit its
    deployment branches to `main`. In Settings → Secrets and variables →
