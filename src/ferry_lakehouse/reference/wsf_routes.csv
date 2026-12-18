@@ -1,0 +1,22 @@
+route,terminal_a,terminal_b
+Seattle / Bainbridge Island,Seattle,Bainbridge Island
+Seattle / Bremerton,Seattle,Bremerton
+Edmonds / Kingston,Edmonds,Kingston
+Mukilteo / Clinton,Mukilteo,Clinton
+Fauntleroy / Vashon / Southworth,Fauntleroy,Vashon Island
+Fauntleroy / Vashon / Southworth,Vashon Island,Southworth
+Fauntleroy / Vashon / Southworth,Fauntleroy,Southworth
+Point Defiance / Tahlequah,Point Defiance,Tahlequah
+Port Townsend / Coupeville,Port Townsend,Coupeville
+Anacortes / San Juan Islands,Anacortes,Lopez Island
+Anacortes / San Juan Islands,Anacortes,Shaw Island
+Anacortes / San Juan Islands,Anacortes,Orcas Island
+Anacortes / San Juan Islands,Anacortes,Friday Harbor
+Anacortes / San Juan Islands,Lopez Island,Shaw Island
+Anacortes / San Juan Islands,Lopez Island,Orcas Island
+Anacortes / San Juan Islands,Lopez Island,Friday Harbor
+Anacortes / San Juan Islands,Shaw Island,Orcas Island
+Anacortes / San Juan Islands,Shaw Island,Friday Harbor
+Anacortes / San Juan Islands,Orcas Island,Friday Harbor
+Anacortes / Sidney B.C.,Anacortes,Sidney B.C.
+Anacortes / Sidney B.C.,Friday Harbor,Sidney B.C.

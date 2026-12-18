@@ -5,7 +5,7 @@ from importlib.resources import files
 import pytest
 
 from ferry_lakehouse import reference
-from ferry_lakehouse.reference import load_wsf_terminals, load_wsf_vessels
+from ferry_lakehouse.reference import load_wsf_routes, load_wsf_terminals, load_wsf_vessels
 
 
 class TestVessels:
@@ -94,3 +94,34 @@ def test_terminals_csv_from_the_saved_feed(fixture_text):
     assert lines[0] == "terminal_id,terminal_name,latitude,longitude"
     assert lines[1] == "1,Anacortes,48.507351,-122.677"
     assert [line.split(",")[0] for line in lines[1:]] == ["1", "3", "7", "11"]
+
+
+class TestRoutes:
+    def test_the_routes_and_their_legs(self):
+        legs = load_wsf_routes()
+        assert len({route for route, _, _ in legs}) == 9
+        assert ("Seattle / Bainbridge Island", 7, 3) in legs
+        assert sum(route == "Anacortes / San Juan Islands" for route, _, _ in legs) == 10  # every pair of 5 terminals
+
+    def test_every_terminal_is_on_a_route(self):
+        on_a_route = {t for _, a, b in load_wsf_routes() for t in (a, b)}
+        assert on_a_route == {terminal_id for terminal_id, _, _, _ in load_wsf_terminals()}
+
+    def test_an_unknown_terminal_raises(self, monkeypatch):
+        real = reference._rows
+        content = "route,terminal_a,terminal_b\nNowhere,Seattle,Atlantis\n"
+        monkeypatch.setattr(
+            reference, "_rows", lambda name: _parse(content) if name == "wsf_routes.csv" else real(name)
+        )
+        with pytest.raises(ValueError, match="Atlantis"):
+            load_wsf_routes()
+
+    def test_a_leg_on_two_routes_raises(self, monkeypatch):
+        """Listed both ways round, the same leg would count each trip twice."""
+        real = reference._rows
+        content = "route,terminal_a,terminal_b\nA,Seattle,Bremerton\nB,Bremerton,Seattle\n"
+        monkeypatch.setattr(
+            reference, "_rows", lambda name: _parse(content) if name == "wsf_routes.csv" else real(name)
+        )
+        with pytest.raises(ValueError, match="twice"):
+            load_wsf_routes()

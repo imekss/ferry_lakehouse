@@ -6,13 +6,13 @@ steps, where `where` is a terminal name or "sea". That keeps the scenarios
 (a normal crossing, a multi-stop route, a coverage gap, ...) obvious to read.
 """
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 from pyspark.sql import functions as F
 
 from ferry_lakehouse.transforms.geo import haversine_m
-from ferry_lakehouse.transforms.trips import sessionize_trips, tag_terminal
+from ferry_lakehouse.transforms.trips import TRIP_COLUMNS, ferry_trips, service_date, sessionize_trips, tag_terminal
 
 BASE = datetime(2021, 1, 1, 8, 0)
 RADIUS_M = 300.0
@@ -141,5 +141,74 @@ def test_output_schema(track, terminals):
         "departed_at",
         "arrived_at",
         "duration_minutes",
-        "trip_date",
+        "service_date",
     ]
+
+
+# --- Service date -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("session_tz", ["UTC", "America/Los_Angeles"])
+@pytest.mark.parametrize(
+    ("utc", "expected"),
+    [
+        pytest.param(datetime(2025, 1, 15, 20, 0), date(2025, 1, 15), id="noon-pst"),
+        pytest.param(datetime(2025, 1, 16, 7, 30), date(2025, 1, 15), id="11-30pm-pst-is-next-day-in-utc"),
+        pytest.param(datetime(2025, 1, 16, 9, 30), date(2025, 1, 15), id="1-30am-pst-belongs-to-the-evening-before"),
+        pytest.param(datetime(2025, 1, 16, 11, 30), date(2025, 1, 16), id="3-30am-pst-starts-the-day"),
+        pytest.param(datetime(2025, 7, 16, 9, 30), date(2025, 7, 15), id="2-30am-pdt"),
+        pytest.param(datetime(2025, 7, 16, 10, 30), date(2025, 7, 16), id="3-30am-pdt"),
+    ],
+)
+def test_service_date(spark, session_tz, utc, expected):
+    """Pacific date with the day starting at 3 a.m., whatever the session time zone."""
+    df = spark.createDataFrame([(utc,)], "departed_at timestamp")  # tests run in UTC, so this is a UTC time
+    spark.conf.set("spark.sql.session.timeZone", session_tz)
+    try:
+        assert df.select(service_date("departed_at")).first()[0] == expected
+    finally:
+        spark.conf.set("spark.sql.session.timeZone", "UTC")
+
+
+# --- Routes, distance, speed ---------------------------------------------------
+
+
+@pytest.fixture
+def routes(spark):
+    rows = [("Seattle / Bainbridge Island", 7, 3), ("Seattle / Bremerton", 4, 7)]
+    return spark.createDataFrame(rows, "route string, terminal_a_id bigint, terminal_b_id bigint")
+
+
+def ferry_trips_of(positions, terminals, routes):
+    out = ferry_trips(positions, terminals, routes, RADIUS_M, MAX_TRIP_MIN, max_trip_knots=25.0)
+    return [
+        (r.from_terminal_name, r.to_terminal_name, r.route, r.distance_km, r.speed_knots)
+        for r in out.orderBy("departed_at").collect()
+    ]
+
+
+def test_trips_get_their_route_in_both_directions(track, terminals, routes):
+    positions = track((1, [(0, "Seattle"), (10, "sea"), (35, "Bainbridge Island"), (60, "sea"), (70, "Seattle")]))
+    assert ferry_trips_of(positions, terminals, routes) == [
+        ("Seattle", "Bainbridge Island", "Seattle / Bainbridge Island", 12.87, 11.9),
+        ("Bainbridge Island", "Seattle", "Seattle / Bainbridge Island", 12.87, 11.9),
+    ]
+
+
+def test_a_trip_on_no_route_is_kept_without_one(track, terminals, routes):
+    """Bainbridge -> Bremerton is no WSF route: a vessel moving between routes."""
+    positions = track((1, [(0, "Bainbridge Island"), (20, "sea"), (55, "Bremerton")]))
+    assert ferry_trips_of(positions, terminals, routes) == [("Bainbridge Island", "Bremerton", None, 10.91, 6.4)]
+
+
+def test_a_trip_too_fast_to_be_real_is_dropped(track, terminals, routes):
+    """12.9 km in 2 minutes is 209 knots: a ghost position, several reports long, at the other terminal."""
+    positions = track((1, [(0, "Seattle"), (2, "Bainbridge Island"), (4, "Seattle")]))
+    assert len(trips_of(positions, terminals)) == 2  # sessionizing alone keeps them
+    assert ferry_trips_of(positions, terminals, routes) == []
+
+
+def test_ferry_trips_columns(track, terminals, routes):
+    positions = track((1, [(0, "Seattle"), (10, "sea"), (35, "Bainbridge Island")]))
+    out = ferry_trips(positions, terminals, routes, RADIUS_M, MAX_TRIP_MIN, max_trip_knots=25.0)
+    assert out.columns == TRIP_COLUMNS
