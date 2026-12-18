@@ -14,7 +14,7 @@ using Auto Loader.
 
 - `transformations/1_bronze/`: continuously-arriving raw sources (none yet).
 - `transformations/2_silver/`: cleaned positions, and the WSF vessels, terminals and routes.
-- `transformations/3_gold/`: sessionized trips, enriched for analytics.
+- `transformations/3_gold/`: trips, and the daily tables a dashboard reads.
 
 By convention every dataset is a separate file, and each file is thin wiring:
 read inputs, call a tested function from `ferry_lakehouse.transforms`, declare
@@ -29,6 +29,9 @@ Current datasets:
 | `2_silver/silver_wsf_routes.py` | `silver_wsf_routes` | `reference.load_wsf_routes` |
 | `2_silver/silver_wsf_positions.py` | `silver_wsf_positions` | `transforms.silver.wsf_positions` |
 | `3_gold/gold_ferry_trips.py` | `gold_ferry_trips` | `transforms.trips.ferry_trips` |
+| `3_gold/gold_route_daily.py` | `gold_route_daily` | `transforms.marts.route_daily` |
+| `3_gold/gold_vessel_daily.py` | `gold_vessel_daily` | `transforms.marts.vessel_daily` |
+| `3_gold/gold_data_quality_daily.py` | `gold_data_quality_daily` | `transforms.marts.data_quality_daily` |
 
 ## Writing a transformation
 

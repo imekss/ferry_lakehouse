@@ -14,7 +14,7 @@ same way to dev and prod.
 |--------|------------------|--------------------------------------------------------------|
 | Bronze | `bronze`         | `bronze_ais_positions` — NOAA AIS, passenger vessels (types 60-69), values as landed + lineage columns |
 | Silver | `silver`         | `silver_wsf_positions` — the 21 WSF ferries' positions: typed, de-duplicated, lone spikes dropped; `silver_wsf_vessels`, `silver_wsf_terminals`, `silver_wsf_routes` — the WSF fleet, terminals and routes, from CSV files in Git |
-| Gold   | `gold`           | `gold_ferry_trips` — one row per terminal-to-terminal crossing, with route, distance, speed and Pacific service date |
+| Gold   | `gold`           | `gold_ferry_trips` — one row per terminal-to-terminal crossing, with route, distance, speed and Pacific service date; `gold_route_daily`, `gold_vessel_daily` — per route and per ferry, per complete service day; `gold_data_quality_daily` — per loaded day, what bronze held and silver kept |
 
 - **Bronze** is one shared schema for every target. It holds a year of NOAA data, loaded once
   (2025 was copied from the first version of the project, see [docs/legacy.md](docs/legacy.md)),
@@ -90,6 +90,7 @@ How trips are derived (`transforms/trips.py`) — "gaps and islands":
   - `reference/`: The WSF fleet, terminals and routes (`wsf_vessels.csv`, `wsf_terminals.csv`, `wsf_routes.csv`), checked on load.
   - `transforms/terminals.py`: Parse the WSF terminal feed, for the refresh script.
   - `transforms/trips.py`: Positions → terminal-to-terminal trips.
+  - `transforms/marts.py`: Trips → daily tables per route, per ferry, and data quality.
 - `src/ferry_lakehouse_etl/`: The DLT pipeline (silver + gold), thin wrappers + expectations.
 - `resources/`: Bundle resource definitions (silver and gold schemas, pipeline, job).
 - `scripts/copy_legacy_bronze.py`: The one-off copy of the 2025 bronze from the first version.
