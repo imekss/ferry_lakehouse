@@ -25,7 +25,7 @@ from pathlib import Path
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
-from ferry_lakehouse.config.settings import config as default_config
+from ferry_lakehouse.config.settings import INGEST, Tables
 from ferry_lakehouse.ingest.noaa import daterange, download, extract_csv
 from ferry_lakehouse.transforms.bronze import prepare_bronze
 
@@ -40,8 +40,8 @@ def _flag(value: str) -> bool:
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="load_noaa", description="Load NOAA AIS days into bronze.")
-    parser.add_argument("--catalog", default="")
-    parser.add_argument("--bronze-schema", default="")
+    parser.add_argument("--catalog", required=True)
+    parser.add_argument("--bronze-schema", required=True)
     parser.add_argument("--start-date", type=date.fromisoformat, required=True)
     parser.add_argument("--end-date", type=date.fromisoformat, required=True)
     parser.add_argument("--replace-existing", type=_flag, default=False)
@@ -74,8 +74,7 @@ def write_day(spark: SparkSession, df: DataFrame, table: str, day: date) -> None
 
 def load_day(spark: SparkSession, day: date, table: str, staging: Path) -> None:
     """Download, unpack and write one day. Staged files are removed even when the day fails."""
-    cfg = default_config.ingest
-    url = cfg.url_for(day)
+    url = INGEST.url_for(day)
     archive = staging / url.rsplit("/", 1)[-1]
     csv_path = staging / f"ais-{day.isoformat()}.csv"
     try:
@@ -83,7 +82,8 @@ def load_day(spark: SparkSession, day: date, table: str, staging: Path) -> None:
         extract_csv(archive, csv_path)
         # No inferSchema: bronze keeps NOAA values as text, so one malformed value cannot fail the load.
         raw = spark.read.option("header", True).csv(str(csv_path))
-        write_day(spark, prepare_bronze(raw, ais_date=day, source_url=url, vessel_types=cfg.vessel_types), table, day)
+        bronze = prepare_bronze(raw, ais_date=day, source_url=url, vessel_types=INGEST.vessel_types)
+        write_day(spark, bronze, table, day)
     finally:
         for path in (archive, csv_path):
             path.unlink(missing_ok=True)
@@ -91,8 +91,8 @@ def load_day(spark: SparkSession, day: date, table: str, staging: Path) -> None:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
-    config = default_config.override(catalog=args.catalog, bronze_schema=args.bronze_schema)
-    table = config.catalog.bronze(config.ingest.bronze_table)
+    tables = Tables(catalog=args.catalog, bronze_schema=args.bronze_schema)
+    table = tables.bronze(INGEST.bronze_table)
     spark = SparkSession.builder.getOrCreate()
 
     requested = list(daterange(args.start_date, args.end_date))
@@ -107,8 +107,8 @@ def main(argv: list[str] | None = None) -> None:
     if args.dry_run or not todo:
         return
 
-    spark.sql(f"CREATE VOLUME IF NOT EXISTS {config.raw_volume_name}")
-    staging = Path(config.raw_volume_path) / "tmp"
+    spark.sql(f"CREATE VOLUME IF NOT EXISTS {tables.raw_volume_name}")
+    staging = Path(tables.raw_volume_path) / "tmp"
     for day in todo:
         load_day(spark, day, table, staging)
         print(f"{day}: loaded")

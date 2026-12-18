@@ -11,7 +11,7 @@
 #
 # One pipeline spans BOTH silver and gold rather than one pipeline per layer.
 # Default publishing mode resolves three-tier identifiers, so a transformation
-# declaring @dp.table(name=config.catalog.gold("...")) writes to the gold schema
+# declaring @dp.table(name=tables.gold("...")) writes to the gold schema
 # regardless of the pipeline's own `schema:` default. Keeping silver and gold in
 # a single pipeline means DLT resolves the silver -> gold dependency itself and
 # refreshes them as one graph; splitting them would lose that and force manual
@@ -27,7 +27,7 @@ resources:
       name: ferry_lakehouse_etl
       catalog: ${var.catalog}
       # Fallback target for any dataset that does not fully qualify itself.
-      schema: ${var.silver_schema}
+      schema: ${resources.schemas.silver.name}
       serverless: true
       root_path: "../src/ferry_lakehouse_etl"
 
@@ -37,8 +37,8 @@ resources:
       configuration:
         catalog: ${var.catalog}
         bronze_schema: ${var.bronze_schema}
-        silver_schema: ${var.silver_schema}
-        gold_schema: ${var.gold_schema}
+        silver_schema: ${resources.schemas.silver.name}
+        gold_schema: ${resources.schemas.gold.name}
 
       libraries:
         - glob:
@@ -47,7 +47,7 @@ resources:
       environment:
         dependencies:
           # Editable install of the ferry_lakehouse package, so transformations
-          # can `from ferry_lakehouse.config.settings import config`.
+          # can `from ferry_lakehouse.config.settings import Tables`.
           - --editable ${workspace.file_path}
           # silver_ports_wsf fetches the WSF feed. Preinstalled on serverless
           # today, declared anyway so the environment doesn't rely on that.

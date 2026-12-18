@@ -19,19 +19,16 @@ import requests
 from pyspark import pipelines as dp
 from pyspark.sql import functions as F
 
-from ferry_lakehouse.config.settings import config
+from ferry_lakehouse.config.settings import GEO, Tables
 from ferry_lakehouse.transforms.terminals import TERMINAL_SCHEMA, TERMINALS_URL, parse_wsf_terminals
 
-config = config.override(
-    catalog=spark.conf.get("catalog", ""),
-    silver_schema=spark.conf.get("silver_schema", ""),
-)
+tables = Tables.from_conf(spark.conf)
 
 
 # Fully-qualified name so this table lands in the silver schema even though the
 # pipeline's default target is elsewhere.
 @dp.table(
-    name=config.catalog.silver("silver_ports_wsf"),
+    name=tables.silver("silver_ports_wsf"),
     comment="WSF ferry terminals with H3 cell, used to join positions to terminals.",
 )
 @dp.expect_or_fail("has_terminal_id", "terminal_id IS NOT NULL")
@@ -41,7 +38,7 @@ def silver_ports_wsf():
     response.raise_for_status()
     terminals = parse_wsf_terminals(response.text)
 
-    resolution = config.geo.h3_resolution
+    resolution = GEO.h3_resolution
     return spark.createDataFrame(terminals, schema=TERMINAL_SCHEMA).withColumn(
         f"h3_res{resolution}",
         F.expr(f"h3_longlatash3(longitude, latitude, {resolution})"),

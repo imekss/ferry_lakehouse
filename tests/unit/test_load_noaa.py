@@ -8,12 +8,14 @@ import pytest
 from ferry_lakehouse.jobs.load_noaa import days_to_load, existing_days, main, parse_args
 
 JAN = [date(2024, 1, 1), date(2024, 1, 2), date(2024, 1, 3)]
+WHERE = ("--catalog", "ferrylakehouse", "--bronze-schema", "dev_dgn_ousmane_bronze")
 
 
 class TestParseArgs:
     def test_job_parameters_arrive_as_strings(self):
         args = parse_args(
             [
+                *WHERE,
                 *("--start-date", "2024-01-01", "--end-date", "2024-01-03"),
                 *("--replace-existing", "True", "--dry-run", "false"),
             ]
@@ -23,13 +25,18 @@ class TestParseArgs:
         assert args.dry_run is False
 
     def test_defaults_never_replace_and_really_load(self):
-        args = parse_args(["--start-date", "2024-01-01", "--end-date", "2024-01-01"])
+        args = parse_args([*WHERE, "--start-date", "2024-01-01", "--end-date", "2024-01-01"])
         assert args.replace_existing is False
         assert args.dry_run is False
 
     def test_rejects_a_flag_that_is_not_true_or_false(self):
         with pytest.raises(SystemExit):
-            parse_args(["--start-date", "2024-01-01", "--end-date", "2024-01-01", "--replace-existing", "yes"])
+            parse_args([*WHERE, "--start-date", "2024-01-01", "--end-date", "2024-01-01", "--replace-existing", "yes"])
+
+    def test_catalog_and_schema_are_required(self):
+        """No default schema: a job without one must not guess where to write."""
+        with pytest.raises(SystemExit):
+            parse_args(["--start-date", "2024-01-01", "--end-date", "2024-01-01"])
 
     def test_dates_are_required(self):
         with pytest.raises(SystemExit):

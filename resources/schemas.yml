@@ -1,0 +1,22 @@
+# Silver and gold schemas. The catalog and the shared bronze schema are created
+# once by hand (see README), not here.
+#
+# In the dev target, development mode turns these names into
+# dev_<user>_silver and dev_<user>_gold. Other files refer to a schema as
+# ${resources.schemas.<key>.name}, so they get the right name in both targets.
+#
+# The bundle owns these schemas: `bundle destroy` drops them with their
+# tables. That is fine for silver and gold, which the pipeline rebuilds from
+# bronze. It is why bronze is not declared here.
+
+resources:
+  schemas:
+    silver:
+      catalog_name: ${var.catalog}
+      name: silver
+      comment: WSF ferry positions, vessels and terminals, cleaned from bronze by the ferry_lakehouse_etl pipeline.
+
+    gold:
+      catalog_name: ${var.catalog}
+      name: gold
+      comment: Ferry trips and summaries for analysis, built by the ferry_lakehouse_etl pipeline.
