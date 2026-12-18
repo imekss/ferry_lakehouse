@@ -40,7 +40,9 @@ def type_positions(df: DataFrame) -> DataFrame:
 
     return df.select(
         _try_cast("mmsi", "BIGINT").alias("mmsi"),
-        F.expr("try_to_timestamp(base_date_time)").alias("base_date_time"),
+        # NOAA times are UTC but carry no zone. Without one, Spark reads them in
+        # the session time zone, so mark them as UTC ('Z') before parsing.
+        F.expr("try_to_timestamp(base_date_time || 'Z')").alias("base_date_time"),
         _try_cast("latitude", "DOUBLE").alias("latitude"),
         _try_cast("longitude", "DOUBLE").alias("longitude"),
         _null_if(sog, sog >= SOG_NOT_AVAILABLE).alias("sog"),

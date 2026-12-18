@@ -4,6 +4,7 @@ from datetime import date, datetime
 
 import pytest
 from chispa import assert_df_equality
+from pyspark.sql import functions as F
 
 from ferry_lakehouse.config.settings import GeoConfig
 from ferry_lakehouse.transforms.bronze import BRONZE_COLUMNS
@@ -39,6 +40,19 @@ def test_casts_types(bronze_df):
     assert row.sog == 12.5
     assert row.heading == 201.0
     assert row.vessel_type == 60
+
+
+@pytest.mark.parametrize("ts", ["2021-01-01T08:00:00", "2021-01-01 08:00:00"], ids=["until-2024", "from-2025"])
+def test_timestamps_are_read_as_utc_whatever_the_session_time_zone(spark, bronze_df, ts):
+    """A Pacific session time zone must not shift NOAA's UTC times by eight hours."""
+    spark.conf.set("spark.sql.session.timeZone", "America/Los_Angeles")
+    try:
+        out = clean_positions(bronze_df(bronze_row(ts=ts)), AREA)
+        epoch = out.select(F.unix_timestamp("base_date_time")).first()[0]
+    finally:
+        spark.conf.set("spark.sql.session.timeZone", "UTC")
+
+    assert epoch == 1_609_488_000  # 2021-01-01 08:00:00 UTC
 
 
 @pytest.mark.parametrize(
