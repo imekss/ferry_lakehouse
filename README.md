@@ -12,12 +12,16 @@ same way to dev and prod.
 
 | Layer  | Schema           | Contents                                                   |
 |--------|------------------|--------------------------------------------------------------|
-| Bronze | `*_bronze`       | `bronze_ais_positions` — NOAA AIS, passenger vessels (types 60-69), values as landed + lineage columns |
+| Bronze | `bronze`         | `bronze_ais_positions` — NOAA AIS, passenger vessels (types 60-69), values as landed + lineage columns |
 | Silver | `*_silver`       | `silver_ais_positions` — typed, de-duplicated, Puget Sound only; `silver_ports_wsf` — WSF terminals |
 | Gold   | `*_gold`         | `gold_ferry_trips` — one row per terminal-to-terminal crossing |
 
-- **Dev** deploys to a per-user sandbox — schemas are prefixed with your Databricks username so
-  multiple developers can work without colliding.
+- **Bronze** is one shared schema for every target. It holds a year of NOAA data, loaded once
+  (2025 was copied from the first version of the project, see [docs/legacy.md](docs/legacy.md)),
+  and the pipeline only reads it.
+- **Dev** builds silver and gold in a per-user sandbox — schemas are prefixed with your Databricks
+  username so multiple developers can work without colliding. A test run of the NOAA backfill in
+  dev writes to `<user>_bronze`, never to the shared bronze.
 - **Prod** deploys to shared, cleanly-named schemas (`bronze` / `silver` / `gold`).
 - The target workspace is taken from your active Databricks CLI profile (`~/.databrickscfg`),
   not hardcoded, so the same bundle can deploy anywhere.
