@@ -143,10 +143,8 @@ with this project. It's also possible to interact with it directly using the CLI
     called `[dev yourname] ferry_lakehouse_etl` to your workspace — find it under
     **Jobs & Pipelines**.
 
-3. Deploy a production copy, from `main`:
-    ```
-    databricks bundle deploy --target prod
-    ```
+3. Prod is deployed by GitHub Actions on every merge to `main`, as a service
+   principal (see [CI/CD](#cicd)). It cannot be deployed from a laptop.
 
 4. Load bronze for the date range you want. Days already in bronze are
    skipped; `dry_run=true` shows what would be loaded, and
@@ -181,28 +179,83 @@ never write to a table.
 
 Lint and format: `uv run ruff check . && uv run ruff format --check .`
 
-## CI
+## CI/CD
 
 `.github/workflows/ci.yml` runs on every pull request and every push to `main`:
 
-| Job | Steps | Needs |
+| Job | When | Steps |
 |---|---|---|
-| **Lint, test, build** | `uv sync --locked` → ruff check → ruff format check → `pytest` (pure Python + local PySpark on Java 17) → build the wheel and check its contents | nothing |
-| **Databricks bundle validate** | `databricks bundle validate -t dev` — read-only, deploys nothing | workspace auth (below); skipped until configured |
+| **Lint, test, build** | always | `uv sync --locked` → ruff check → ruff format check → `pytest` (pure Python + local PySpark on Java 17) → build the wheel and check its contents |
+| **Databricks bundle validate** | pull requests | `databricks bundle validate` for dev and prod. Deploys nothing. |
+| **Deploy prod** | pushes to `main`, after the tests pass | `databricks bundle validate -t prod`, then `databricks bundle deploy -t prod` |
 
 Actions are pinned to commit SHAs; `--locked` fails the build if `uv.lock` is stale.
+The two Databricks jobs are skipped until the setup below is done.
 
-### Enabling `bundle validate` (one-time)
+### Deploying prod
 
-CI authenticates with **GitHub OIDC** — no Databricks token is stored in GitHub:
+Prod belongs to a **service principal**, not to a person. GitHub Actions
+deploys it as the service principal, the job and the pipeline run as it, and
+its files live in the service principal's workspace folder. A deploy of prod
+from a laptop is refused: your user cannot write to that folder.
 
-1. In the Databricks account console, create a service principal and give it
-   access to the workspace (and `USE CATALOG` on `ferrylakehouse`).
-2. Add a federation policy to that service principal:
-   issuer `https://token.actions.githubusercontent.com`,
-   audience = your Databricks account ID,
-   subject `repo:imekss/ferry_lakehouse:pull_request` (add `repo:imekss/ferry_lakehouse:ref:refs/heads/main` for pushes to main).
-3. In GitHub → Settings → Secrets and variables → Actions → **Variables**, add
-   `DATABRICKS_HOST` (workspace URL) and `DATABRICKS_CLIENT_ID` (the service principal's application ID).
+A deploy updates the job, the pipeline and the silver and gold schemas. It
+runs nothing. To rebuild prod's tables, run the workflow by hand
+(Actions → CI → Run workflow, on `main`) with **refresh_prod** ticked.
 
-The same service principal is what prod deploys should `run_as` (next step: CD).
+GitHub logs in to Databricks with its own short-lived **OIDC** token: no
+Databricks secret is stored in GitHub.
+
+### One-time setup
+
+1. **Service principal.** In the account console, add a service principal and
+   give it access to the workspace. Note its **application ID** (a UUID) and
+   its numeric **ID**.
+
+2. **Federation policies.** As an account admin, let GitHub log in as the
+   service principal. One policy for the deploy job (it runs in the
+   `production` environment), one for the checks on pull requests:
+
+    ```bash
+    databricks account service-principal-federation-policy create <numeric-id> --json '{"oidc_policy": {"issuer": "https://token.actions.githubusercontent.com", "subject": "repo:imekss@64268667/ferry_lakehouse@1327921172:environment:production"}}'
+    ```
+
+    ```bash
+    databricks account service-principal-federation-policy create <numeric-id> --json '{"oidc_policy": {"issuer": "https://token.actions.githubusercontent.com", "subject": "repo:imekss@64268667/ferry_lakehouse@1327921172:pull_request"}}'
+    ```
+
+   The subject must match GitHub's token exactly. This repository uses
+   GitHub's immutable format, with the owner and repository IDs; the repo's
+   OIDC settings give it (`gh api repos/imekss/ferry_lakehouse/actions/oidc/customization/sub`).
+   With no `audiences`, Databricks expects the account ID, which is what the
+   CLI sends.
+
+   The pull-request policy lets any workflow on a pull request act as the
+   service principal. That is fine while only you can push to this
+   repository; drop that policy, and the PR check with it, before giving
+   anyone else write access.
+
+3. **Unity Catalog grants**, as the catalog owner, in the SQL editor:
+
+    ```sql
+    GRANT USE CATALOG, CREATE SCHEMA ON CATALOG ferrylakehouse TO `<application-id>`;
+    GRANT USE SCHEMA, SELECT ON SCHEMA ferrylakehouse.bronze TO `<application-id>`;
+    ```
+
+   That is enough for the pipeline. Prod's backfill job also needs
+   `MODIFY, CREATE VOLUME, READ VOLUME, WRITE VOLUME` on the bronze schema to
+   load new days; leave them out and prod can only read bronze. The service
+   principal creates and owns the `silver` and `gold` schemas, and the bundle
+   lets everyone in the account read them.
+
+4. **GitHub.** In Settings → Environments, create `production` and limit its
+   deployment branches to `main`. In Settings → Secrets and variables →
+   Actions → **Variables**, add `DATABRICKS_HOST` (the workspace URL) and
+   `DATABRICKS_CLIENT_ID` (the application ID).
+
+5. **First deploy.** Run the workflow by hand on `main` with **refresh_prod**
+   ticked: it creates the schemas, deploys, and builds the tables.
+
+To validate prod from a laptop, pass the service principal:
+`databricks bundle validate -t prod --var prod_service_principal=<application-id>`.
+Without it, validation fails with "run_as section must specify exactly one identity".

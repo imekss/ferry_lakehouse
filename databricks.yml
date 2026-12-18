@@ -4,7 +4,8 @@
 # Two targets in one workspace and one catalog, separated by schema name:
 #   bronze  one shared schema, created by hand, only read by the pipeline
 #   dev     silver and gold in dev_<user>_silver / dev_<user>_gold; deployed by hand
-#   prod    silver and gold in silver / gold; deployed from main only
+#   prod    silver and gold in silver / gold; deployed from main by GitHub Actions
+#           as a service principal, and run as it (see README "Deploying prod")
 #
 # No workspace is named here. Both targets use the host from your Databricks
 # CLI profile or from the DATABRICKS_HOST environment variable.
@@ -35,6 +36,11 @@ variables:
     description: >-
       Schema the NOAA backfill job writes to. Dev writes to a personal sandbox,
       so a test load can never replace days in the shared bronze.
+  prod_service_principal:
+    description: >-
+      Application ID of the service principal that deploys and runs prod.
+      Prod only. GitHub Actions sets it from the DATABRICKS_CLIENT_ID variable.
+    default: ""
 
 targets:
   dev:
@@ -60,10 +66,29 @@ targets:
       branch: main
     variables:
       backfill_schema: ${var.bronze_schema}
-    # Production mode requires an explicit root path and permissions when the
-    # deployer is a user rather than a service principal.
+    # Prod belongs to a service principal, not to a person: GitHub Actions
+    # deploys it as the service principal, and the job and pipeline run as it.
+    # The files live in the service principal's folder, so a deploy by hand
+    # from someone's laptop cannot create a second copy of prod.
+    run_as:
+      service_principal_name: ${var.prod_service_principal}
     workspace:
-      root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
+      root_path: /Workspace/Users/${var.prod_service_principal}/.bundle/${bundle.name}/prod
     permissions:
-      - user_name: ${workspace.current_user.userName}
+      - service_principal_name: ${var.prod_service_principal}
         level: CAN_MANAGE
+      # Everyone in the workspace can see prod's runs; only the service
+      # principal changes them.
+      - group_name: users
+        level: CAN_VIEW
+    resources:
+      schemas:
+        # NOAA AIS is public data: everyone in the account may read the result.
+        silver:
+          grants:
+            - principal: account users
+              privileges: [USE_SCHEMA, SELECT]
+        gold:
+          grants:
+            - principal: account users
+              privileges: [USE_SCHEMA, SELECT]
