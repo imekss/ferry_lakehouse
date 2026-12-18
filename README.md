@@ -1,192 +1,222 @@
-# ferry_lakehouse
+# Washington State Ferries, from AIS
 
-A Databricks Lakehouse pipeline that ingests AIS (Automatic Identification System) vessel
-tracking data and models it into a medallion architecture — bronze → silver → gold — to
-produce clean, sessionized ferry trip data enriched with terminal/port information.
+A data pipeline that finds every crossing of the Washington State Ferries
+(WSF) fleet in a year of public ship positions. Ships broadcast their
+position over AIS every few seconds; NOAA publishes those messages for US
+waters, one file per day. This project takes a year of them, keeps the 21 WSF
+ferries, turns their positions into terminal-to-terminal sailings, and builds
+a few daily tables and a dashboard on top: how many sailings each route runs,
+when, how long the crossings take, how hard each ferry works, and whether the
+data can be trusted.
 
-Built as a [Databricks Asset Bundle](https://docs.databricks.com/dev-tools/bundles/), so the
-whole project (pipeline, jobs, permissions, environments) is defined as code and deployed the
-same way to dev and prod.
+It runs on Databricks, is deployed with a Databricks Asset Bundle, and works on
+Databricks Free Edition.
 
-## Architecture
+## What it answers
 
-| Layer  | Schema           | Contents                                                   |
-|--------|------------------|--------------------------------------------------------------|
-| Bronze | `bronze`         | `bronze_ais_positions` — NOAA AIS, passenger vessels (types 60-69), values as landed + lineage columns |
-| Silver | `silver`         | `silver_wsf_positions` — the 21 WSF ferries' positions: typed, de-duplicated, lone spikes dropped; `silver_wsf_vessels`, `silver_wsf_terminals`, `silver_wsf_routes` — the WSF fleet, terminals and routes, from CSV files in Git |
-| Gold   | `gold`           | `gold_ferry_trips` — one row per terminal-to-terminal crossing, with route, distance, speed and Pacific service date; `gold_route_daily`, `gold_vessel_daily` — per route and per ferry, per complete service day; `gold_data_quality_daily` — per loaded day, what bronze held and silver kept |
+| Gold table | Question |
+|---|---|
+| `gold_ferry_trips` | Every sailing: which ferry, from which terminal to which, on which route, when, how long, how fast |
+| `gold_route_daily` | How many sailings does each route run per day, with how many boats, and how long do they take? |
+| `gold_vessel_daily` | What did each ferry do each day: sailings, minutes under way, distance, usual route? |
+| `gold_data_quality_daily` | For each day loaded: how many rows came in, how many were kept, how many ferries reported? |
 
-- **Bronze** is one shared schema for every target. It holds a year of NOAA data, loaded once
-  (2025 was copied from the first version of the project, see [docs/legacy.md](docs/legacy.md)),
-  and the pipeline only reads it.
-- **Silver and gold** are declared in the bundle (`resources/schemas.yml`). Prod uses `silver` and
-  `gold`; dev gets `dev_<user>_silver` and `dev_<user>_gold` from the bundle's development mode, so
-  developers do not collide. A test run of the NOAA backfill in dev writes to its own
-  `dev_<user>_bronze`, never to the shared bronze.
-- **Prod** can only be deployed from `main`.
-- The target workspace is taken from your active Databricks CLI profile (`~/.databrickscfg`),
-  not hardcoded, so the same bundle can deploy anywhere.
+A day is a WSF **service day**: from 3 a.m. to 3 a.m. Pacific time, so a
+1 a.m. sailing counts with the evening before, as in WSF's timetables. The
+daily tables hold complete service days only.
 
-### Dashboard
+The dashboard `Washington State Ferries 2025` reads these tables. It has four
+pages: the year at a glance, the routes, the fleet, and data quality.
 
-`Washington State Ferries 2025` is an AI/BI dashboard deployed with the
-bundle, on the gold tables: the year at a glance, the routes (sailings,
-summer and winter, departures by hour, crossing times), the fleet, and data
-quality. Its queries name tables without a schema, so dev shows dev gold and
-prod shows prod gold. `databricks bundle summary` gives its URL.
+![The dashboard Washington State Ferries 2025](docs/ferries-dashboard.png)
 
-### Ingest vs. transform
+*The top of the dashboard on 18 December 2026, on the dev tables.*
 
-Resources are chosen per source, by how the data actually arrives:
+## What 2025 looked like
 
-| | Resource | Trigger | Why |
-|---|---|---|---|
-| NOAA AIS archive → bronze | `bronze_ais_backfill` **job** | Manual only | A bulk HTTP download over a date range of a fixed historical archive — no incremental state for DLT to manage. Days already in bronze are skipped; `replace_existing=true` reloads them with `replaceWhere ais_date = …`, never duplicating. |
-| Silver + gold | `ferry_lakehouse_etl` **DLT pipeline** | On demand / scheduled | Declaratively re-derived every run. DLT gives lineage, expectations, and incremental refresh for free. |
+From the 364 complete service days of 2025 (1 January to 30 December):
 
-The bronze **layer** is not inherently one-shot — the NOAA archive just happens
-to be a fixed historical corpus. A source that arrives continuously (a live AIS
-feed, an incremental drop) would be a `transformations/1_bronze/` dataset in the
-pipeline, using Auto Loader.
+- **152,272 sailings, about 418 a day**, by the 21 ferries, over 1.24 million
+  kilometres: about 31 times around the Earth.
+- **Fauntleroy / Vashon / Southworth is the busiest route** by far, with 103
+  sailings a day. Then come Mukilteo / Clinton (73), the San Juan Islands
+  (70), Edmonds / Kingston (46) and Seattle / Bainbridge Island (44).
+- **Summer adds sailings, but not everywhere.** The fleet runs 432 sailings a
+  day in June to August against 403 in December to February. Most of the
+  difference is on three routes: Fauntleroy (109 against 98), Seattle /
+  Bremerton (27 against 20) and Port Townsend / Coupeville (24 against 18).
+  Mukilteo, Edmonds and Bainbridge run about the same number all year.
+- **The San Juan Islands are the only route where the crossing time is hard
+  to predict.** The slowest 10% of sailings there take 25 minutes longer
+  than the average: 30 in summer, 22 in winter. On every other route the gap
+  is under 5 minutes.
+- **The busiest days were late-summer Fridays**: 8 August, 29 August and
+  19 September, with 476 sailings each. Friday is the busiest day of the
+  week and Saturday the quietest, but the gap is small (433 against 407).
+- **The ferries leave most often at 7 a.m.** (26 departures a day in that
+  hour), then at 4 p.m. and 11 a.m. Between 2 and 3 a.m. there is almost
+  nothing.
+- **The ferries do very different work.** Kittitas made the most sailings
+  (12,804, short hops on the Fauntleroy triangle); Walla Walla sailed the
+  most kilometres (92,545, on the long Bremerton run) with half as many
+  sailings. Tokitae sailed on 345 days, Wenatchee on 121.
+- **The data is good.** Of the fleet's rows in bronze, 99.6% are kept in
+  silver; the worst day keeps 98%. Between 17 and 21 ferries report every
+  day.
 
-Silver and gold share **one** pipeline rather than one per layer. Transformations
-name their tables fully-qualified (`config.catalog.gold("...")`), which default
-publishing mode resolves across schemas — so both layers keep their own schema
-while DLT still resolves the silver → gold dependency as a single graph.
+The quietest days, such as 13 December (312 sailings), are not all quiet
+days for WSF: a day with fewer ferries reporting has fewer sailings because
+of missing data. The data quality page shows which.
 
-### Never hardcode a schema
+## How it works
 
-Schema names come from the bundle only: jobs get them as command-line
-arguments, the pipeline through its `configuration:` block, and both build
-table names with `Tables` in `src/ferry_lakehouse/config/settings.py`. There are
-no default schema names. A missing one raises, because a fallback to the prod
-name would not fail on permissions for someone who owns prod: it would quietly
-write to prod.
+```
+NOAA archive --> backfill job --> bronze --> silver --> gold --> dashboard
+                 (Python wheel)    |-- one pipeline, PySpark --|
+```
 
-### Logic lives in the package, no notebooks
+1. **Bronze** (`bronze_ais_positions`). NOAA's daily AIS files for passenger
+   vessels (types 60 to 69), with every value as it was published, plus the
+   day, source URL and load time. It holds all of 2025: 209 million rows.
+   The `bronze_ais_backfill` job loads it, one day at a time, and only when
+   run by hand: the archive is history, so there is nothing to schedule.
+   Days already loaded are skipped.
+2. **Silver** (`silver_wsf_positions`). The positions of the 21 WSF ferries:
+   typed, with AIS's "not available" values made NULL, without duplicates,
+   inside Puget Sound, and without lone positions far off the ferry's track
+   (see [Decisions](#decisions)). Next to it, the fleet, the terminals and
+   the routes, from three CSV files in Git.
+3. **Gold**. Positions become sailings in `transforms/trips.py`:
+   1. Each position gets the nearest WSF terminal within 300 m, or none when
+      the ferry is at sea.
+   2. Per ferry, a run of positions at one terminal is a visit.
+   3. Two consecutive visits to different terminals are a sailing: it departs
+      at the last position of the first visit and arrives at the first
+      position of the next. A gap of more than 4 hours is a hole in the data,
+      not a sailing.
+   4. Each sailing gets its route from `wsf_routes.csv`, its distance and
+      speed, and its service date.
 
-The job is a Python wheel entry point and the pipeline files are thin wiring:
-read → call a function → write.
-Every transformation is a plain function `DataFrame -> DataFrame` in
-`src/ferry_lakehouse/transforms/`, so it can be unit tested on a laptop with a
-local Spark session — no workspace, no cluster, seconds per run.
+   The daily tables are built from the sailings: per route, per ferry, and
+   for data quality.
 
-How trips are derived (`transforms/trips.py`) — "gaps and islands":
+Silver and gold are one Lakeflow declarative pipeline, `ferry_lakehouse_etl`,
+written in PySpark. Every rule is a plain function in
+`src/ferry_lakehouse/transforms/`, tested on a laptop; the pipeline files only
+read, call the function and declare the checks.
 
-1. Tag each position with the nearest WSF terminal within 300 m (broadcast
-   distance join against ~20 terminals), or NULL when at sea.
-2. Per vessel, ordered by time, start a new island whenever that state changes;
-   a run of positions at one terminal is a *visit*.
-3. Consecutive visits to *different* terminals are a trip: departs at the last
-   ping of one visit, arrives at the first ping of the next. Gaps over 4 h are
-   dropped as coverage gaps, not crossings.
-4. Each trip gets its route from `wsf_routes.csv` (NULL for a vessel moving
-   between routes or to maintenance), its straight-line distance and speed. A
-   trip over 25 knots is a ghost position, not a crossing, and is dropped.
-5. `service_date` is the Pacific date of departure, the day starting at 3 a.m.,
-   so a 1 a.m. sailing counts with the evening before, as in WSF's timetables.
+## Data quality checks
 
-## Project layout
+- The pipeline update fails when a position has no valid MMSI, no time or no
+  ferry name; when a sailing starts and ends at the same terminal, takes no
+  time, or would need more than 25 knots; when a route day has no sailings;
+  or when a ferry day has no ferry or no date.
+- The reference files are checked when they are read: an MMSI that is not
+  nine digits or is listed twice, a terminal outside Puget Sound, a route
+  between unknown terminals or listed twice. Any of these stops the update.
+- Counted, not rejected: positions faster than 45 knots, sailings without a
+  route (a ferry moving between routes or to the shipyard: 117 in 2025), and
+  days with fewer than 15 ferries reporting. They show in the pipeline's data
+  quality tab.
+- `gold_data_quality_daily` records, per day loaded, the rows in bronze, the
+  fleet's rows, the positions kept and the ferries reporting.
 
-- `src/ferry_lakehouse/`: The Python package — all logic, typed and tested.
-  - `config/settings.py`: Catalog, schema, volume, ingest, and geo configuration.
-  - `ingest/noaa.py`: Download and unpack NOAA archives (`.zip` and `.zst`).
-  - `jobs/load_noaa.py`: Entry point of the backfill job: NOAA days → bronze, skipping loaded days.
-  - `transforms/bronze.py`: Map both NOAA header styles to one bronze schema, add lineage.
-  - `transforms/silver.py`: Types, AIS "not available" sentinels, validity, area filter, dedup, WSF fleet, spikes.
-  - `transforms/geo.py`: Great-circle distance, shared by silver and gold.
-  - `reference/`: The WSF fleet, terminals and routes (`wsf_vessels.csv`, `wsf_terminals.csv`, `wsf_routes.csv`), checked on load.
-  - `transforms/terminals.py`: Parse the WSF terminal feed, for the refresh script.
-  - `transforms/trips.py`: Positions → terminal-to-terminal trips.
-  - `transforms/marts.py`: Trips → daily tables per route, per ferry, and data quality.
-- `src/ferry_lakehouse_etl/`: The DLT pipeline (silver + gold), thin wrappers + expectations.
-- `resources/`: Bundle resource definitions (silver and gold schemas, pipeline, job, dashboard).
-- `src/dashboard/ferries.lvdash.json`: The AI/BI dashboard on the gold tables.
-- `scripts/copy_legacy_bronze.py`: The one-off copy of the 2025 bronze from the first version.
-- `scripts/refresh_wsf_terminals.py`: Write `wsf_terminals.csv` again from the WSDOT feed.
-- `docs/legacy.md`: The first version's notebooks and tables, and what replaced them.
-- `tests/unit/`: Offline tests — pure Python and local PySpark.
-- `tests/integration/`: The same transforms on real Databricks compute via Databricks Connect.
-- `tests/fixtures/`: Saved source payloads, so tests never hit the network.
+## Stack
 
-## Getting started
+| Part | Tool |
+|---|---|
+| Load | Python wheel job, `urllib`, `zstandard` |
+| Bronze, silver, gold | Delta tables in Unity Catalog |
+| Silver and gold | Lakeflow declarative pipeline, PySpark, serverless |
+| Dashboard | AI/BI dashboard |
+| Deployment | Databricks Asset Bundle, targets `dev` and `prod` |
+| Tests and CI | pytest with local Spark, ruff, GitHub Actions |
 
-Choose how you want to work on this project:
+## Repository layout
 
-(a) Directly in your Databricks workspace, see
-    https://docs.databricks.com/dev-tools/bundles/workspace.
+```
+databricks.yml                 the bundle: variables and the two targets
+resources/                     schemas, the backfill job, the pipeline, the dashboard
+src/ferry_lakehouse/
+  config/settings.py           table names, the load settings, the geography
+  ingest/, jobs/load_noaa.py   download NOAA days and load them into bronze
+  transforms/                  bronze, silver, geo, trips, marts: every rule
+  reference/                   wsf_vessels.csv, wsf_terminals.csv, wsf_routes.csv
+src/ferry_lakehouse_etl/       the pipeline: one thin file per table
+src/dashboard/                 the dashboard definition
+scripts/                       one-off scripts: the bronze copy, the terminal refresh
+docs/                          the first version of the project, the picture above
+tests/unit/                    offline tests, pure Python and local Spark
+tests/integration/             the same transforms on Databricks compute
+```
 
-(b) Locally with an IDE like Cursor or VS Code, see
-    https://docs.databricks.com/dev-tools/vscode-ext.html.
+## Run it yourself
 
-(c) With command line tools, see https://docs.databricks.com/dev-tools/cli/databricks-cli.html
+You need a Databricks workspace with Unity Catalog and serverless compute, the
+[Databricks CLI](https://docs.databricks.com/aws/en/dev-tools/cli/install)
+logged in to it, and [uv](https://docs.astral.sh/uv/).
 
-If you're developing with an IDE, dependencies for this project should be installed using uv:
+1. Create the catalog and the bronze schema once, in the SQL editor. The
+   bundle creates the silver and gold schemas itself:
 
-* Make sure you have the UV package manager installed.
-  It's an alternative to tools like pip: https://docs.astral.sh/uv/getting-started/installation/.
-* Run `uv sync --dev` to install the project's dependencies.
+   ```sql
+   CREATE CATALOG IF NOT EXISTS ferrylakehouse;
+   CREATE SCHEMA IF NOT EXISTS ferrylakehouse.bronze;
+   ```
 
-## Using this project with the CLI
+2. Deploy the development target:
 
-The Databricks workspace and IDE extensions provide a graphical interface for working
-with this project. It's also possible to interact with it directly using the CLI:
+   ```bash
+   databricks bundle deploy -t dev
+   ```
 
-1. Authenticate to your Databricks workspace, if you have not done so already:
-    ```
-    databricks configure
-    ```
+3. Load days into bronze, if your bronze is empty. In `dev` the job writes to
+   a sandbox schema of your own, `dev_<your user>_bronze`, which the pipeline
+   does not read; `bronze_schema=bronze` sends the days to the shared bronze
+   instead. See first what it would do:
 
-   Once per workspace, create the catalog and the shared bronze schema in the
-   SQL editor. The bundle creates the silver and gold schemas itself:
-    ```sql
-    CREATE CATALOG IF NOT EXISTS ferrylakehouse;
-    CREATE SCHEMA IF NOT EXISTS ferrylakehouse.bronze;
-    ```
+   ```bash
+   databricks bundle run -t dev bronze_ais_backfill --params bronze_schema=bronze,start_date=2025-01-01,end_date=2025-01-07,dry_run=true
+   ```
 
-2. Deploy a development copy of this project:
-    ```
-    databricks bundle deploy --target dev
-    ```
-    ("dev" is the default target, so `--target` is optional here.) This deploys a pipeline
-    called `[dev yourname] ferry_lakehouse_etl` to your workspace — find it under
-    **Jobs & Pipelines**.
+   Then run it again with `dry_run=false`. A NOAA day is about 200 MB to
+   download. Days already loaded are skipped; `replace_existing=true` loads
+   them again instead.
 
-3. Prod is deployed by GitHub Actions on every merge to `main`, as a service
-   principal (see [CI/CD](#cicd)). It cannot be deployed from a laptop.
+4. Build silver and gold:
 
-4. Load bronze for the date range you want. Days already in bronze are
-   skipped; `dry_run=true` shows what would be loaded, and
-   `replace_existing=true` reloads loaded days instead of skipping them:
-    ```
-    databricks bundle run bronze_ais_backfill --params start_date=2024-01-01,end_date=2024-01-31,dry_run=true
-    ```
+   ```bash
+   databricks bundle run -t dev ferry_lakehouse_etl
+   ```
 
-5. Build silver and gold from what bronze landed:
-    ```
-    databricks bundle run ferry_lakehouse_etl
-    ```
-    To rebuild a single transformation:
-    ```
-    databricks bundle run ferry_lakehouse_etl --refresh <transformation_name>
-    ```
+The tables appear in `ferrylakehouse.dev_<your user>_silver` and `_gold`, and
+the dashboard under your name.
 
-6. Run tests locally — see [Testing](#testing).
+Variables that can be overridden with `--var`:
 
-## Testing
+| Variable | Default | Use |
+|---|---|---|
+| `catalog` | `ferrylakehouse` | Catalog that holds every schema |
+| `bronze_schema` | `bronze` | Bronze schema the pipeline reads |
+| `warehouse_id` | the warehouse named `Serverless Starter Warehouse` | Runs the dashboard queries |
+| `prod_service_principal` | none | Owner of `prod`; set by CI |
 
-| Layer | What it proves | Needs | Command |
-|---|---|---|---|
-| Unit — pure Python | config, NOAA URL/unpacking, WSF feed parsing | nothing | `uv run pytest` |
-| Unit — PySpark | bronze/silver/gold transforms on hand-built DataFrames (local Spark, ANSI on, UTC) | Java 17 (`brew install openjdk@17`) | `uv run pytest` |
-| Integration | the same transforms run on the Databricks runtime | workspace auth | `uv run --no-default-groups --group integration pytest tests/integration` |
+### Tests
 
-`uv run pytest` runs both unit layers (~15 s). Integration tests use a separate
-dependency group because `databricks-connect` ships its own PySpark and can't
-share a virtualenv with plain `pyspark`. They compute on in-memory data and
-never write to a table.
+```bash
+uv sync --dev
+uv run pytest
+uv run ruff check . && uv run ruff format --check .
+```
 
-Lint and format: `uv run ruff check . && uv run ruff format --check .`
+The unit tests need Java 17 for the local Spark session
+(`brew install openjdk@17`) and no network; they take about 15 seconds. The
+integration tests run the same transforms on Databricks compute, on data built
+in memory, and write no table:
+
+```bash
+uv run --no-default-groups --group integration pytest tests/integration
+```
 
 ## CI/CD
 
@@ -194,12 +224,12 @@ Lint and format: `uv run ruff check . && uv run ruff format --check .`
 
 | Job | When | Steps |
 |---|---|---|
-| **Lint, test, build** | always | `uv sync --locked` → ruff check → ruff format check → `pytest` (pure Python + local PySpark on Java 17) → build the wheel and check its contents |
+| **Lint, test, build** | always | `uv sync --locked`, ruff, pytest, build the wheel and check its contents |
 | **Databricks bundle validate** | pull requests | `databricks bundle validate` for dev and prod. Deploys nothing. |
 | **Deploy prod** | pushes to `main`, after the tests pass | `databricks bundle validate -t prod`, then `databricks bundle deploy -t prod` |
 
-Actions are pinned to commit SHAs; `--locked` fails the build if `uv.lock` is stale.
-The two Databricks jobs are skipped until the setup below is done.
+Actions are pinned to commit SHAs. The two Databricks jobs are skipped until
+the setup below is done.
 
 ### Deploying prod
 
@@ -208,8 +238,8 @@ deploys it as the service principal, the job and the pipeline run as it, and
 its files live in the service principal's workspace folder. A deploy of prod
 from a laptop is refused: your user cannot write to that folder.
 
-A deploy updates the job, the pipeline and the silver and gold schemas. It
-runs nothing. To rebuild prod's tables, run the workflow by hand
+A deploy updates the job, the pipeline, the dashboard and the silver and gold
+schemas. It runs nothing. To rebuild prod's tables, run the workflow by hand
 (Actions → CI → Run workflow, on `main`) with **refresh_prod** ticked.
 
 GitHub logs in to Databricks with its own short-lived **OIDC** token: no
@@ -272,3 +302,85 @@ Databricks secret is stored in GitHub.
 To validate prod from a laptop, pass the service principal:
 `databricks bundle validate -t prod --var prod_service_principal=<application-id>`.
 Without it, validation fails with "run_as section must specify exactly one identity".
+
+## Decisions
+
+- **Keep the fleet by MMSI, from a file.** Inside Puget Sound, bronze has 299
+  passenger vessels; 21 are WSF. The water taxis and fast ferries use the
+  same docks and would add about 5% of sailings that WSF never ran. The fleet
+  is a CSV in Git, so a change to it is reviewed like code.
+- **Drop lone positions, not jumps.** Some days a ferry's MMSI is reported at
+  two places at once, for example at Point Defiance and at Tahlequah in
+  alternation. A position that would need more than 40 knots to reach from
+  both the one before and the one after is dropped: 3,435 in 2025. 99.9% of
+  real moves between positions are under 24 knots.
+- **A sailing is a visit to one terminal followed by a visit to another.**
+  The first version started a sailing whenever a ferry began to move, so a
+  ferry slowing down at sea started a new one, and thousands of sailings
+  started and ended at the same terminal. Terminal visits avoid both.
+- **A sailing over 25 knots is not a sailing.** It is two positions that do
+  not belong together. 99% of sailings are under 17 knots. The trip logic
+  drops such a sailing before the pipeline's check would stop the update: 53
+  in 2025.
+- **A service day, not a calendar day.** Sailings count to the Pacific date
+  on which they depart, with the day starting at 3 a.m., as WSF's schedules
+  do. It is computed with an explicit time zone, so it does not depend on the
+  session's.
+- **Only complete days in the daily tables.** A service day needs the NOAA
+  files of its own UTC date and the next one. The first and last days of
+  the year have only one, so they are left out instead of showing a false dip.
+- **Bronze is loaded once and kept.** NOAA's archive does not change, a year
+  is about 80 GB to download, and 2025 is already in bronze. The pipeline
+  only reads it. The backfill job is there for new days and is run by hand.
+- **Logic in tested Python, no notebooks.** Every rule is a function from
+  DataFrame to DataFrame, tested with a local Spark session in seconds. The
+  pipeline files only wire the functions to tables and declare the checks.
+- **One pipeline for silver and gold.** The pipeline then knows the order
+  itself. Each table names its schema, so the two layers keep their own
+  schemas.
+- **No default schema names.** Jobs and the pipeline get every schema from
+  the bundle, and a missing name stops them. A fallback to the prod name
+  would not fail for someone who owns prod: it would quietly write there.
+- **Dev and prod in one workspace.** They are kept apart by schema name. Prod
+  belongs to a service principal and is deployed by CI from `main` only.
+
+## Limits
+
+- **AIS is not a log of sailings.** A ferry that stops reporting, or whose
+  messages are not received, has no sailings for that time. The quietest
+  days of the year are partly coverage gaps.
+- **Times are taken from the positions.** A sailing departs at the last
+  position at a terminal and arrives at the first one at the next. With a
+  position every few seconds to a minute, times can be off by about a minute.
+- **Terminals are points with a 300 m radius.** A ferry waiting within 300 m
+  of a terminal counts as being at it. The two closest terminals, Orcas
+  Island and Shaw Island, are 1.7 km apart, so no position can belong to two.
+- **Distance is a straight line** between the two terminals, not the track
+  sailed. Kilometres per ferry are therefore a lower bound.
+- **Routes are pairs of terminals.** The San Juan Islands route has many
+  legs; it is reported as one route, and its sailings include short
+  inter-island hops.
+- **The fleet and terminals are those of 2025.** A new ferry or terminal needs
+  a line in a CSV file. `scripts/refresh_wsf_terminals.py` writes the
+  terminal file again from WSDOT's VesselWatch feed.
+- **No schedule.** The pipeline is run by hand or by the deploy workflow;
+  bronze is a fixed year. A live feed would be a bronze table in the
+  pipeline, loaded with Auto Loader.
+- **A published dashboard can show earlier figures.** Databricks caches the
+  query results; the refresh button reloads them.
+
+## Data source
+
+AIS vessel traffic data from the
+[NOAA Office for Coastal Management](https://coast.noaa.gov/htdata/CMSP/AISDataHandler/),
+also published on [Marine Cadastre](https://hub.marinecadastre.gov/pages/vesseltraffic):
+US government data in the public domain. The WSF terminals come from WSDOT's
+VesselWatch feed.
+
+The first version of this project, the notebooks and tables in
+`ferryfetch_test`, and what was wrong with them are described in
+[docs/legacy.md](docs/legacy.md).
+
+## AI assistance
+
+Built with Claude Code as a coding assistant, one pull request per change.
