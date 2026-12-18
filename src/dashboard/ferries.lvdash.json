@@ -33,7 +33,8 @@
         "  round(sum(avg_duration_minutes * trips) / sum(trips), 1) AS avg_crossing_minutes,\n",
         "  round(avg(p90_duration_minutes), 1) AS p90_crossing_minutes\n",
         "FROM gold_route_daily\n",
-        "GROUP BY route"
+        "GROUP BY route\n",
+        "ORDER BY sailings_per_day DESC"
       ]
     },
     {
@@ -64,7 +65,8 @@
         "  sum(trips) AS sailings,\n",
         "  round(sum(distance_km)) AS distance_km\n",
         "FROM gold_vessel_daily\n",
-        "GROUP BY vessel_name, vessel_class"
+        "GROUP BY vessel_name, vessel_class\n",
+        "ORDER BY days_sailing DESC"
       ]
     },
     {
@@ -351,7 +353,10 @@
                 "y": {
                   "fieldName": "route",
                   "scale": {
-                    "type": "categorical"
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
                   },
                   "displayName": "Route",
                   "axis": {
@@ -374,7 +379,7 @@
         },
         {
           "widget": {
-            "name": "weekly_by_route",
+            "name": "monthly_by_route",
             "queries": [
               {
                 "name": "main_query",
@@ -383,12 +388,12 @@
                   "disaggregated": false,
                   "fields": [
                     {
-                      "name": "weekly(service_date)",
-                      "expression": "DATE_TRUNC(\"WEEK\", `service_date`)"
+                      "name": "monthly(service_date)",
+                      "expression": "DATE_TRUNC(\"MONTH\", `service_date`)"
                     },
                     {
-                      "name": "sum(trips)",
-                      "expression": "SUM(`trips`)"
+                      "name": "avg(trips)",
+                      "expression": "AVG(`trips`)"
                     },
                     {
                       "name": "route",
@@ -403,23 +408,23 @@
               "widgetType": "line",
               "encodings": {
                 "x": {
-                  "fieldName": "weekly(service_date)",
+                  "fieldName": "monthly(service_date)",
                   "scale": {
                     "type": "temporal"
                   },
-                  "displayName": "Week",
+                  "displayName": "Month",
                   "axis": {
-                    "title": "Week"
+                    "title": "Month"
                   }
                 },
                 "y": {
-                  "fieldName": "sum(trips)",
+                  "fieldName": "avg(trips)",
                   "scale": {
                     "type": "quantitative"
                   },
-                  "displayName": "Sailings",
+                  "displayName": "Sailings per day",
                   "axis": {
-                    "title": "Sailings"
+                    "title": "Sailings per day"
                   }
                 },
                 "color": {
@@ -432,7 +437,7 @@
               },
               "frame": {
                 "showTitle": true,
-                "title": "Summer adds sailings on some routes: sailings per week"
+                "title": "Summer adds sailings on some routes: sailings per day, by month"
               }
             }
           },
@@ -526,8 +531,8 @@
                   },
                   {
                     "fieldName": "sailings_per_day",
-                    "displayName": "Sailings per day",
-                    "title": "Sailings per day",
+                    "displayName": "Sailings/day",
+                    "title": "Sailings/day",
                     "type": "float",
                     "order": 100001,
                     "visible": true,
@@ -554,8 +559,8 @@
                   },
                   {
                     "fieldName": "summer_sailings_per_day",
-                    "displayName": "Summer (Jun-Aug)",
-                    "title": "Summer (Jun-Aug)",
+                    "displayName": "Summer",
+                    "title": "Summer",
                     "type": "float",
                     "order": 100002,
                     "visible": true,
@@ -582,8 +587,8 @@
                   },
                   {
                     "fieldName": "winter_sailings_per_day",
-                    "displayName": "Winter (Dec-Feb)",
-                    "title": "Winter (Dec-Feb)",
+                    "displayName": "Winter",
+                    "title": "Winter",
                     "type": "float",
                     "order": 100003,
                     "visible": true,
@@ -610,8 +615,8 @@
                   },
                   {
                     "fieldName": "boats_per_day",
-                    "displayName": "Boats per day",
-                    "title": "Boats per day",
+                    "displayName": "Boats",
+                    "title": "Boats",
                     "type": "float",
                     "order": 100004,
                     "visible": true,
@@ -638,8 +643,8 @@
                   },
                   {
                     "fieldName": "avg_crossing_minutes",
-                    "displayName": "Average crossing (min)",
-                    "title": "Average crossing (min)",
+                    "displayName": "Crossing (min)",
+                    "title": "Crossing (min)",
                     "type": "float",
                     "order": 100005,
                     "visible": true,
@@ -702,7 +707,7 @@
               "withRowNumber": false,
               "frame": {
                 "showTitle": true,
-                "title": "Routes in 2025"
+                "title": "Routes in 2025 (summer: June to August, winter: December to February)"
               }
             }
           },
@@ -710,7 +715,7 @@
             "x": 0,
             "y": 0,
             "width": 6,
-            "height": 5
+            "height": 6
           }
         },
         {
@@ -779,7 +784,7 @@
           },
           "position": {
             "x": 0,
-            "y": 5,
+            "y": 6,
             "width": 6,
             "height": 7
           }
@@ -850,7 +855,7 @@
           },
           "position": {
             "x": 0,
-            "y": 12,
+            "y": 13,
             "width": 6,
             "height": 7
           }
@@ -905,7 +910,10 @@
                 "y": {
                   "fieldName": "vessel_name",
                   "scale": {
-                    "type": "categorical"
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
                   },
                   "displayName": "Ferry",
                   "axis": {
@@ -976,7 +984,10 @@
                 "y": {
                   "fieldName": "vessel_name",
                   "scale": {
-                    "type": "categorical"
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
                   },
                   "displayName": "Ferry",
                   "axis": {
