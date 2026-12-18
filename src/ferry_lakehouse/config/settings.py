@@ -10,8 +10,7 @@ Usage:
 
     # Get a fully-qualified table name
     bronze_table = config.catalog.bronze("bronze_ais_positions")
-    # Dev:  "ferrylakehouse.dgn_ousmane_bronze.bronze_ais_positions"
-    # Prod: "ferrylakehouse.bronze.bronze_ais_positions"
+    # "ferrylakehouse.bronze.bronze_ais_positions" — bronze is shared by dev and prod
 
 Environment awareness comes from the bundle, not from this file. Jobs pass
 catalog/schema as notebook widgets; DLT pipelines pass them through the
@@ -36,7 +35,10 @@ class CatalogConfig:
     One catalog (ferrylakehouse) holds ALL schemas. Dev and prod differ only in
     schema names:
         prod → bronze / silver / gold
-        dev  → <user>_bronze / <user>_silver / <user>_gold
+        dev  → bronze / <user>_silver / <user>_gold
+
+    Bronze is shared: the pipeline reads the same bronze in both targets. Only
+    a test run of the NOAA backfill in dev writes to <user>_bronze.
     """
 
     catalog: str = "ferrylakehouse"

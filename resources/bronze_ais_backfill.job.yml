@@ -40,8 +40,9 @@ resources:
       parameters:
         - name: catalog
           default: ${var.catalog}
+        # The job writes here; see backfill_schema in databricks.yml.
         - name: bronze_schema
-          default: ${var.bronze_schema}
+          default: ${var.backfill_schema}
         - name: start_date
           default: "2021-01-01"
         - name: end_date
