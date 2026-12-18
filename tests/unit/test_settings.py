@@ -58,7 +58,7 @@ class TestFerryLakehouseConfig:
         assert config.raw_volume_name == "ferrylakehouse.bronze.raw_ais"
 
     def test_override_returns_new_object(self):
-        """override_from_widgets should be pure — original config unchanged."""
+        """override should be pure — original config unchanged."""
         original = FerryLakehouseConfig()
         updated = original.override(bronze_schema="dgn_ousmane_bronze")
 
@@ -80,8 +80,8 @@ class TestFerryLakehouseConfig:
         assert updated.catalog.silver_schema == "s"
         assert updated.catalog.gold_schema == "g"
 
-    def test_empty_widget_value_falls_back_to_default(self):
-        """An unset widget returns '' — that must not produce 'catalog..table'."""
+    def test_empty_parameter_falls_back_to_default(self):
+        """An unset parameter arrives as '' — that must not produce 'catalog..table'."""
         updated = FerryLakehouseConfig().override(bronze_schema="")
         assert updated.catalog.bronze_schema == "bronze"
         assert ".." not in updated.catalog.bronze("t")

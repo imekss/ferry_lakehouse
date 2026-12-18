@@ -2,7 +2,7 @@
 Download and unpack NOAA daily AIS archives.
 
 Plain Python — no Spark — so it runs anywhere and is unit tested offline.
-The backfill notebook only wires these functions to a UC Volume path.
+``ferry_lakehouse.jobs.load_noaa`` wires these functions to a UC Volume path.
 """
 
 from __future__ import annotations

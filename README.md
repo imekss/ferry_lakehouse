@@ -32,7 +32,7 @@ Resources are chosen per source, by how the data actually arrives:
 
 | | Resource | Trigger | Why |
 |---|---|---|---|
-| NOAA AIS archive → bronze | `bronze_ais_backfill` **job** | Manual only | A bulk HTTP download over a date range of a fixed historical archive — no incremental state for DLT to manage. Each day is written with `replaceWhere ais_date = …`, so re-runs are safe. |
+| NOAA AIS archive → bronze | `bronze_ais_backfill` **job** | Manual only | A bulk HTTP download over a date range of a fixed historical archive — no incremental state for DLT to manage. Days already in bronze are skipped; `replace_existing=true` reloads them with `replaceWhere ais_date = …`, never duplicating. |
 | Silver + gold | `ferry_lakehouse_etl` **DLT pipeline** | On demand / scheduled | Declaratively re-derived every run. DLT gives lineage, expectations, and incremental refresh for free. |
 
 The bronze **layer** is not inherently one-shot — the NOAA archive just happens
@@ -50,12 +50,13 @@ while DLT still resolves the silver → gold dependency as a single graph.
 `src/ferry_lakehouse/config/settings.py` is the single source of catalog/schema
 names. Its defaults are the **prod** names, so a forgotten parameter fails on
 permissions instead of quietly reading or writing someone's dev sandbox. Jobs
-supply overrides as widgets, pipelines through their `configuration:` block;
+supply overrides as command-line arguments, pipelines through their `configuration:` block;
 both land in `config.override(...)`.
 
-### Logic lives in the package, not in notebooks
+### Logic lives in the package, no notebooks
 
-Notebooks and pipeline files are thin wiring: read → call a function → write.
+The job is a Python wheel entry point and the pipeline files are thin wiring:
+read → call a function → write.
 Every transformation is a plain function `DataFrame -> DataFrame` in
 `src/ferry_lakehouse/transforms/`, so it can be unit tested on a laptop with a
 local Spark session — no workspace, no cluster, seconds per run.
@@ -75,12 +76,11 @@ How trips are derived (`transforms/trips.py`) — "gaps and islands":
 - `src/ferry_lakehouse/`: The Python package — all logic, typed and tested.
   - `config/settings.py`: Catalog, schema, volume, ingest, and geo configuration.
   - `ingest/noaa.py`: Download and unpack NOAA archives (`.zip` and `.zst`).
+  - `jobs/load_noaa.py`: Entry point of the backfill job: NOAA days → bronze, skipping loaded days.
   - `transforms/bronze.py`: Map both NOAA header styles to one bronze schema, add lineage.
   - `transforms/silver.py`: Types, AIS "not available" sentinels, validity, area filter, dedup.
   - `transforms/terminals.py`: Parse the WSF terminal feed.
   - `transforms/trips.py`: Positions → terminal-to-terminal trips.
-- `src/backfill/`: Bulk-load notebooks run as jobs, not as pipeline source.
-  - `bronze_ingest_ais_raw.ipynb`: NOAA AIS archive → bronze.
 - `src/ferry_lakehouse_etl/`: The DLT pipeline (silver + gold), thin wrappers + expectations.
 - `resources/`: Bundle resource definitions (pipeline, job).
 - `tests/unit/`: Offline tests — pure Python and local PySpark.
@@ -128,10 +128,11 @@ with this project. It's also possible to interact with it directly using the CLI
     databricks bundle deploy --target prod
     ```
 
-4. Load bronze for the date range you want. Re-running a range replaces those
-   days, it does not duplicate them:
+4. Load bronze for the date range you want. Days already in bronze are
+   skipped; `dry_run=true` shows what would be loaded, and
+   `replace_existing=true` reloads loaded days instead of skipping them:
     ```
-    databricks bundle run bronze_ais_backfill --params start_date=2021-01-01,end_date=2021-01-31
+    databricks bundle run bronze_ais_backfill --params start_date=2024-01-01,end_date=2024-01-31,dry_run=true
     ```
 
 5. Build silver and gold from what bronze landed:

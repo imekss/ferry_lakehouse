@@ -13,7 +13,7 @@ Usage:
     # "ferrylakehouse.bronze.bronze_ais_positions" — bronze is shared by dev and prod
 
 Environment awareness comes from the bundle, not from this file. Jobs pass
-catalog/schema as notebook widgets; DLT pipelines pass them through the
+catalog/schema as command-line arguments; DLT pipelines pass them through the
 pipeline's `configuration:` block. Either way the values reach `config.override(...)`.
 
 The defaults below are the PROD names on purpose. A forgotten override then
@@ -183,12 +183,10 @@ class FerryLakehouseConfig:
 
         Two callers, both ultimately fed by databricks.yml:
 
-        In a JOB notebook, values arrive as widgets:
+        In a JOB, values arrive as command-line arguments
+        (see ferry_lakehouse.jobs.load_noaa):
 
-            config = config.override(
-                catalog=dbutils.widgets.get("catalog"),
-                bronze_schema=dbutils.widgets.get("bronze_schema"),
-            )
+            config = config.override(catalog=args.catalog, bronze_schema=args.bronze_schema)
 
         In a DLT pipeline, widgets do not exist — values arrive through the
         pipeline's `configuration:` block and are read from the Spark conf:
@@ -198,8 +196,8 @@ class FerryLakehouseConfig:
                 bronze_schema=spark.conf.get("bronze_schema", ""),
             )
 
-        This is the ONLY thing that makes a notebook dev/prod aware. Empty
-        strings count as "not supplied", so an unset widget falls back to the
+        This is the ONLY thing that makes a job or pipeline dev/prod aware. Empty
+        strings count as "not supplied", so an unset parameter falls back to the
         default rather than producing a table name with an empty schema segment.
         """
         new_catalog = CatalogConfig(

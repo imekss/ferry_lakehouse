@@ -1,4 +1,4 @@
-# NOAA AIS backfill — bulk load of NOAA's daily AIS archive into bronze.
+# NOAA AIS backfill — load days of NOAA's daily AIS archive into bronze.
 #
 # Deliberately NOT a DLT pipeline and deliberately NOT scheduled.
 #
@@ -12,28 +12,25 @@
 # HTTP, decompresses them to a volume, and writes each day once. There is no
 # incremental state for DLT to manage.
 #
-# Idempotent: each day is written with Delta replaceWhere on ais_date, so
-# re-running a range replaces those days rather than duplicating them.
+# Safe to re-run: days already in bronze are skipped, so a range that overlaps
+# what is loaded only downloads the missing days. replace_existing=true reloads
+# them instead, each with Delta replaceWhere on ais_date, never duplicating.
 #
 # Why no trigger: the source is a fixed historical archive, so there is nothing
-# new to pick up on a schedule. Run it by hand, for the range you want:
-#
-#   databricks bundle run bronze_ais_backfill -t dev
-#
-# Override the range at run time:
+# new to pick up on a schedule. Run it by hand, for the range you want. See
+# first what it would do:
 #
 #   databricks bundle run bronze_ais_backfill -t dev \
-#     --params start_date=2021-01-01,end_date=2021-01-31
+#     --params start_date=2024-01-01,end_date=2024-01-31,dry_run=true
 #
-# Job parameters are surfaced to the notebook as widgets automatically, so the
-# notebook reads them with dbutils.widgets.get(...) and feeds them to
-# ferry_lakehouse.config.settings.config.override(...).
+# The task is a Python wheel entry point, ferry_lakehouse.jobs.load_noaa:main;
+# the job parameters reach it as command-line arguments.
 
 resources:
   jobs:
     bronze_ais_backfill:
       name: bronze_ais_backfill
-      description: One-off bulk load of NOAA AIS archives into the bronze schema.
+      description: Load days of the NOAA AIS archive into bronze. Days already loaded are skipped.
 
       # No `trigger:` block — manual invocation only. See note above.
 
@@ -44,25 +41,40 @@ resources:
         - name: bronze_schema
           default: ${var.backfill_schema}
         - name: start_date
-          default: "2021-01-01"
+          default: "2024-01-01"
         - name: end_date
-          default: "2021-01-01"
+          default: "2024-01-01"
+        - name: replace_existing
+          default: "false"
+        - name: dry_run
+          default: "false"
 
       tasks:
-        - task_key: ingest_ais_raw
-          notebook_task:
-            notebook_path: ../src/backfill/bronze_ingest_ais_raw.ipynb
+        - task_key: load_noaa
           environment_key: default
+          python_wheel_task:
+            package_name: ferry_lakehouse
+            entry_point: load_noaa
+            parameters:
+              - --catalog
+              - "{{job.parameters.catalog}}"
+              - --bronze-schema
+              - "{{job.parameters.bronze_schema}}"
+              - --start-date
+              - "{{job.parameters.start_date}}"
+              - --end-date
+              - "{{job.parameters.end_date}}"
+              - --replace-existing
+              - "{{job.parameters.replace_existing}}"
+              - --dry-run
+              - "{{job.parameters.dry_run}}"
 
       environments:
         - environment_key: default
           spec:
             environment_version: "4"
             dependencies:
-              # The project wheel, so the notebook can import
-              # ferry_lakehouse.config.settings instead of hardcoding schemas.
+              # The project wheel: holds the entry point and all the logic.
               - ../dist/*.whl
-              # Decompresses NOAA's 2025+ .zst archives. Declared here rather than
-              # via %pip install so the environment is reproducible and the
-              # notebook does not need a Python restart mid-run.
+              # Decompresses NOAA's 2025+ .zst archives.
               - zstandard
