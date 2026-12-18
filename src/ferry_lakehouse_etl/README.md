@@ -13,7 +13,7 @@ using Auto Loader.
 ## Layout
 
 - `transformations/1_bronze/`: continuously-arriving raw sources (none yet).
-- `transformations/2_silver/`: cleaned positions, terminals, catchment areas.
+- `transformations/2_silver/`: cleaned positions, and the WSF vessels and terminals.
 - `transformations/3_gold/`: sessionized trips, enriched for analytics.
 
 By convention every dataset is a separate file, and each file is thin wiring:
@@ -24,7 +24,8 @@ Current datasets:
 
 | File | Table | Logic |
 |---|---|---|
-| `2_silver/silver_ports_wsf.py` | `silver_ports_wsf` | `transforms.terminals.parse_wsf_terminals` |
+| `2_silver/silver_wsf_vessels.py` | `silver_wsf_vessels` | `reference.load_wsf_vessels` |
+| `2_silver/silver_wsf_terminals.py` | `silver_wsf_terminals` | `reference.load_wsf_terminals` |
 | `2_silver/silver_ais_positions.py` | `silver_ais_positions` | `transforms.silver.clean_positions` |
 | `3_gold/gold_ferry_trips.py` | `gold_ferry_trips` | `transforms.trips.sessionize_trips` |
 
@@ -44,7 +45,7 @@ tables = Tables.from_conf(spark.conf)
 
 @dp.materialized_view(name=tables.gold("gold_ferry_trips"))
 def gold_ferry_trips():
-    return spark.read.table(tables.silver("silver_ports_wsf"))
+    return spark.read.table(tables.silver("silver_wsf_terminals"))
 ```
 
 The fully-qualified `name=` is what lets one pipeline write to both the silver
@@ -63,7 +64,7 @@ databricks bundle run ferry_lakehouse_etl -t dev
 A single dataset:
 
 ```bash
-databricks bundle run ferry_lakehouse_etl --refresh silver_ports_wsf -t dev
+databricks bundle run ferry_lakehouse_etl --refresh silver_wsf_terminals -t dev
 ```
 
 Reference: https://docs.databricks.com/dlt

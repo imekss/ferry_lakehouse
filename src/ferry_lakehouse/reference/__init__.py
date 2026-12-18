@@ -1,0 +1,79 @@
+"""
+Reference data in Git: the Washington State Ferries fleet and its terminals.
+
+Both lists are small, change rarely and decide what the whole lakehouse is
+about, so they are CSV files in this package, changed through pull requests,
+rather than fetched at run time.
+
+``wsf_vessels.csv``
+    The 21 vessels WSF operated in 2025, by MMSI. Silver keeps positions of
+    these vessels only. Every one of them is in the 2025 bronze; the only other
+    "WSF" name there is the retired Klahowya, with a single position.
+
+``wsf_terminals.csv``
+    The 20 terminals with their coordinates, from WSDOT's VesselWatch feed.
+    ``scripts/refresh_wsf_terminals.py`` writes the file again from the feed.
+
+The files ship inside the package, so the pipeline and the tests read the same
+files with no path to configure. Loading checks them: a broken reference file
+must stop the pipeline, not quietly drop a ferry.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+from importlib.resources import files
+
+from ferry_lakehouse.config.settings import GEO
+
+VESSEL_SCHEMA = "mmsi BIGINT, vessel_name STRING, vessel_class STRING"
+TERMINAL_SCHEMA = "terminal_id BIGINT, terminal_name STRING, latitude DOUBLE, longitude DOUBLE"
+
+TERMINAL_COLUMNS = ("terminal_id", "terminal_name", "latitude", "longitude")
+
+
+def terminals_csv(terminals: list[dict]) -> str:
+    """The content of ``wsf_terminals.csv`` for parsed feed terminals, sorted by id so diffs stay small."""
+    out = io.StringIO()
+    writer = csv.DictWriter(out, fieldnames=TERMINAL_COLUMNS, lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(sorted(terminals, key=lambda t: t["terminal_id"]))
+    return out.getvalue()
+
+
+def _rows(name: str) -> list[dict[str, str]]:
+    with files(__package__).joinpath(name).open(newline="") as f:
+        return list(csv.DictReader(f))
+
+
+def load_wsf_vessels() -> list[tuple[int, str, str]]:
+    """(mmsi, vessel_name, vessel_class) per vessel. Raises on a bad or repeated MMSI."""
+    vessels = [(int(r["mmsi"]), r["vessel_name"].strip(), r["vessel_class"].strip()) for r in _rows("wsf_vessels.csv")]
+    mmsis = [mmsi for mmsi, _, _ in vessels]
+    bad = [m for m in mmsis if not 100_000_000 <= m <= 999_999_999]
+    if bad:
+        raise ValueError(f"wsf_vessels.csv: MMSIs must have 9 digits: {bad}")
+    if len(set(mmsis)) != len(mmsis):
+        raise ValueError("wsf_vessels.csv: an MMSI appears twice")
+    if any(not name or not cls for _, name, cls in vessels):
+        raise ValueError("wsf_vessels.csv: every vessel needs a name and a class")
+    return vessels
+
+
+def load_wsf_terminals() -> list[tuple[int, str, float, float]]:
+    """(terminal_id, terminal_name, latitude, longitude) per terminal. Raises on a repeated id or a far terminal."""
+    terminals = [
+        (int(r["terminal_id"]), r["terminal_name"].strip(), float(r["latitude"]), float(r["longitude"]))
+        for r in _rows("wsf_terminals.csv")
+    ]
+    ids = [t[0] for t in terminals]
+    if len(set(ids)) != len(ids):
+        raise ValueError("wsf_terminals.csv: a terminal_id appears twice")
+    area = GEO.area
+    outside = [name for _, name, lat, lon in terminals if not (area.min_lat <= lat <= area.max_lat)]
+    outside += [name for _, name, lat, lon in terminals if not (area.min_lon <= lon <= area.max_lon)]
+    if outside:
+        # Silver drops positions outside the area, so trips to such a terminal could never be found.
+        raise ValueError(f"wsf_terminals.csv: terminals outside the WSF area: {sorted(set(outside))}")
+    return terminals

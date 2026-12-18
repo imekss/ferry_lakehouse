@@ -19,7 +19,7 @@
 #
 # Run:  databricks bundle run ferry_lakehouse_etl -t dev
 # One dataset only:
-#       databricks bundle run ferry_lakehouse_etl --refresh silver_ports_wsf -t dev
+#       databricks bundle run ferry_lakehouse_etl --refresh silver_wsf_terminals -t dev
 
 resources:
   pipelines:
@@ -49,6 +49,3 @@ resources:
           # Editable install of the ferry_lakehouse package, so transformations
           # can `from ferry_lakehouse.config.settings import Tables`.
           - --editable ${workspace.file_path}
-          # silver_ports_wsf fetches the WSF feed. Preinstalled on serverless
-          # today, declared anyway so the environment doesn't rely on that.
-          - requests

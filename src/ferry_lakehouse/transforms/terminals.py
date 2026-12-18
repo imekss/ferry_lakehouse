@@ -1,6 +1,9 @@
 """
 Parse the Washington State Ferries VesselWatch terminal feed.
 
+Used by ``scripts/refresh_wsf_terminals.py`` to write
+``reference/wsf_terminals.csv``; the pipeline reads that file, not the feed.
+
 The feed is JavaScript, not strict JSON: timestamps arrive as ``new Date(ms)``
 literals. Parsing is pure Python so it is tested against a saved payload
 (``tests/fixtures/wsf_terminals.json``) without touching the network.
@@ -12,9 +15,6 @@ import json
 import re
 
 TERMINALS_URL = "https://wsdot.com/ferries/vesselwatch/Terminals.ashx"
-
-# BIGINT keeps the schema identical to the earlier inferred one (Python int -> LongType).
-TERMINAL_SCHEMA = "terminal_id BIGINT, terminal_name STRING, latitude DOUBLE, longitude DOUBLE"
 
 _JS_DATE = re.compile(r"new Date\((-?\d+)\)")
 

@@ -21,8 +21,8 @@ Checked on 2026-12-18 against the tables as they are.
 
 | Old | What it holds | Verdict | Replaced by |
 |---|---|---|---|
-| `vessels`, notebook `WSF Vessels` | The 21 Washington State Ferries vessels: MMSI, name, class. | **Correct and complete for 2025.** All 21 are in bronze. The only other `WSF` name in bronze is the retired Klahowya, with one ping. | `reference/wsf_vessels.csv` in Git |
-| `ports_wsf`, notebook `silver_ports_wsf` | The 20 WSF terminals from the WSDOT VesselWatch feed. | Correct. | `reference/wsf_terminals.csv` in Git |
+| `vessels`, notebook `WSF Vessels` | The 21 Washington State Ferries vessels: MMSI, name, class. | **Correct and complete for 2025.** All 21 are in bronze. The only other `WSF` name in bronze is the retired Klahowya, with one ping. | `src/ferry_lakehouse/reference/wsf_vessels.csv` in Git, table `silver_wsf_vessels` |
+| `ports_wsf`, notebook `silver_ports_wsf` | The 20 WSF terminals from the WSDOT VesselWatch feed. | Correct. | `src/ferry_lakehouse/reference/wsf_terminals.csv` in Git, table `silver_wsf_terminals` |
 | `terminal_catchment`, notebook `silver_ports_catchment` | For each terminal, its H3 cell at resolution 9 and two rings of neighbours (19 cells, about 600 m). | Works, but the notebook text says one ring (about 300 m) while the code uses two. | Distance to the nearest terminal, 300 m, in the trip logic |
 
 ## Silver and gold

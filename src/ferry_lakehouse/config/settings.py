@@ -148,15 +148,11 @@ class GeoConfig:
 
     ``max_trip_minutes``: a terminal-to-terminal gap longer than this is a
     coverage gap or the vessel being out of service, not a crossing.
-
-    ``h3_resolution``: res 9 cells are ~175 m across, used to tag terminals
-    for cheap cell-based lookups on Databricks.
     """
 
     area: BoundingBox = field(default_factory=lambda: BoundingBox(47.25, 48.75, -123.5, -122.2))
     terminal_radius_m: float = 300.0
     max_trip_minutes: int = 240
-    h3_resolution: int = 9
 
 
 INGEST = AisIngestConfig()

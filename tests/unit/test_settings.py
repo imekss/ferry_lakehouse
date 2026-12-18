@@ -87,10 +87,6 @@ class TestAisIngestConfig:
 class TestGeoConfig:
     """Tests for GeoConfig."""
 
-    def test_h3_resolution_is_9(self):
-        """Res 9 (~175 m) separates adjacent ferry berths; coarser would merge them."""
-        assert GeoConfig().h3_resolution == 9
-
     @pytest.mark.parametrize(
         ("name", "lat", "lon"),
         [
