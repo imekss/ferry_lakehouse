@@ -79,6 +79,51 @@
       ]
     },
     {
+      "name": "delays_headline",
+      "displayName": "Slow crossings, all routes",
+      "queryLines": [
+        "SELECT count_if(is_slow) AS slow_crossings, round(100 * avg(CAST(is_slow AS INT)), 1) AS pct_slow\n",
+        "FROM gold_crossing_delays"
+      ]
+    },
+    {
+      "name": "delays_route",
+      "displayName": "Slow crossings per route",
+      "queryLines": [
+        "SELECT\n",
+        "  route,\n",
+        "  count(*) AS crossings,\n",
+        "  round(100 * avg(CAST(is_slow AS INT)), 1) AS pct_slow,\n",
+        "  round(avg(greatest(minutes_over_usual, 0)), 1) AS avg_minutes_lost\n",
+        "FROM gold_crossing_delays\n",
+        "GROUP BY route\n",
+        "ORDER BY pct_slow DESC"
+      ]
+    },
+    {
+      "name": "delays_hour",
+      "displayName": "Slow crossings per departure hour",
+      "queryLines": [
+        "SELECT departure_hour_pacific AS pacific_hour, round(100 * avg(CAST(is_slow AS INT)), 1) AS pct_slow\n",
+        "FROM gold_crossing_delays\n",
+        "GROUP BY departure_hour_pacific"
+      ]
+    },
+    {
+      "name": "delays_day",
+      "displayName": "Slow crossings per day",
+      "queryLines": [
+        "SELECT\n",
+        "  service_date,\n",
+        "  count(*) AS crossings,\n",
+        "  count_if(is_slow) AS slow_crossings,\n",
+        "  round(100 * avg(CAST(is_slow AS INT)), 1) AS pct_slow\n",
+        "FROM gold_crossing_delays\n",
+        "GROUP BY service_date\n",
+        "ORDER BY pct_slow DESC"
+      ]
+    },
+    {
       "name": "quality",
       "displayName": "Data quality per loaded day",
       "queryLines": [
@@ -858,6 +903,476 @@
             "y": 13,
             "width": 6,
             "height": 7
+          }
+        }
+      ]
+    },
+    {
+      "name": "delays",
+      "displayName": "Delays",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layout": [
+        {
+          "widget": {
+            "name": "delays_intro",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Slow crossings\n",
+                "A crossing is slow when it takes 5 minutes or more longer than the usual time of its leg (the median crossing time in one direction between two terminals, over 2025). The timetable is not in the data, so this is time lost at sea, by weather, traffic or waiting for a free slip, not a late departure."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "pct_slow",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "delays_headline",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "sum(pct_slow)",
+                      "expression": "SUM(`pct_slow`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(pct_slow)",
+                  "displayName": "Slow crossings (%)",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Slow crossings (%)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "slow_count",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "delays_headline",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "sum(slow_crossings)",
+                      "expression": "SUM(`slow_crossings`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(slow_crossings)",
+                  "displayName": "Slow crossings in 2025",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Slow crossings in 2025"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "slow_by_route",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "delays_route",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "sum(pct_slow)",
+                      "expression": "SUM(`pct_slow`)"
+                    },
+                    {
+                      "name": "route",
+                      "expression": "`route`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(pct_slow)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Slow crossings (%)",
+                  "axis": {
+                    "title": "Slow crossings (%)"
+                  }
+                },
+                "y": {
+                  "fieldName": "route",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "Route",
+                  "axis": {
+                    "title": "Route"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Which routes lose time? Share of slow crossings (%)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 3,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "slow_by_hour",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "delays_hour",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "pacific_hour",
+                      "expression": "`pacific_hour`"
+                    },
+                    {
+                      "name": "sum(pct_slow)",
+                      "expression": "SUM(`pct_slow`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "pacific_hour",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Hour (Pacific)",
+                  "axis": {
+                    "title": "Hour (Pacific)"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(pct_slow)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Slow crossings (%)",
+                  "axis": {
+                    "title": "Slow crossings (%)"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "When? Share of slow crossings by departure hour (%)"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 5,
+            "width": 3,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "slow_by_day",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "delays_day",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "service_date",
+                      "expression": "`service_date`"
+                    },
+                    {
+                      "name": "sum(pct_slow)",
+                      "expression": "SUM(`pct_slow`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "service_date",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Service day",
+                  "axis": {
+                    "title": "Service day"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(pct_slow)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Slow crossings (%)",
+                  "axis": {
+                    "title": "Slow crossings (%)"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Share of slow crossings per day (%)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 12,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "worst_days",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "delays_day",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "name": "service_date",
+                      "expression": "`service_date`"
+                    },
+                    {
+                      "name": "crossings",
+                      "expression": "`crossings`"
+                    },
+                    {
+                      "name": "slow_crossings",
+                      "expression": "`slow_crossings`"
+                    },
+                    {
+                      "name": "pct_slow",
+                      "expression": "`pct_slow`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "service_date",
+                    "displayName": "Service day",
+                    "title": "Service day",
+                    "type": "string",
+                    "order": 100000,
+                    "visible": true,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "string"
+                  },
+                  {
+                    "fieldName": "crossings",
+                    "displayName": "Crossings",
+                    "title": "Crossings",
+                    "type": "integer",
+                    "order": 100001,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "slow_crossings",
+                    "displayName": "Slow",
+                    "title": "Slow",
+                    "type": "integer",
+                    "order": 100002,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "pct_slow",
+                    "displayName": "Slow (%)",
+                    "title": "Slow (%)",
+                    "type": "float",
+                    "order": 100003,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0.0"
+                  }
+                ]
+              },
+              "allowHTMLByDefault": false,
+              "condensed": true,
+              "invisibleColumns": [],
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "withRowNumber": false,
+              "frame": {
+                "showTitle": true,
+                "title": "The days with the most slow crossings"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 18,
+            "width": 6,
+            "height": 8
           }
         }
       ]

@@ -1,0 +1,629 @@
+"""
+Write the dashboard definition, src/dashboard/ferries.lvdash.json.
+
+The dashboard is kept as code here and the JSON is generated, so a change to
+a chart is a readable diff. Run from the repository root, then deploy:
+
+    python scripts/build_dashboard.py
+    databricks bundle deploy -t dev
+
+Queries name gold tables without catalog or schema: the bundle sets them
+(resources/dashboard.yml).
+"""
+
+import json
+
+
+def lines(sql):
+    sql = sql.strip("\n")
+    parts = sql.split("\n")
+    return [p + "\n" for p in parts[:-1]] + [parts[-1]]
+
+
+DATASETS = [
+    (
+        "headline",
+        "Headline figures",
+        """
+SELECT
+  (SELECT sum(trips) FROM gold_route_daily) AS sailings,
+  (SELECT round(sum(trips) / count(DISTINCT service_date)) FROM gold_route_daily) AS sailings_per_day,
+  (SELECT count(DISTINCT mmsi) FROM gold_vessel_daily WHERE trips > 0) AS ferries,
+  (SELECT round(sum(distance_km)) FROM gold_vessel_daily) AS distance_km
+""",
+    ),
+    (
+        "route_days",
+        "Sailings per route and day",
+        """
+SELECT service_date, route, trips, vessels, avg_duration_minutes, p90_duration_minutes,
+       p90_duration_minutes - avg_duration_minutes AS p90_extra_minutes
+FROM gold_route_daily
+""",
+    ),
+    (
+        "routes",
+        "Route summary",
+        """
+SELECT
+  route,
+  round(avg(trips), 1) AS sailings_per_day,
+  round(avg(CASE WHEN month(service_date) IN (6, 7, 8) THEN trips END), 1) AS summer_sailings_per_day,
+  round(avg(CASE WHEN month(service_date) IN (12, 1, 2) THEN trips END), 1) AS winter_sailings_per_day,
+  round(avg(vessels), 1) AS boats_per_day,
+  round(sum(avg_duration_minutes * trips) / sum(trips), 1) AS avg_crossing_minutes,
+  round(avg(p90_duration_minutes), 1) AS p90_crossing_minutes
+FROM gold_route_daily
+GROUP BY route
+ORDER BY sailings_per_day DESC
+""",
+    ),
+    (
+        "departures_by_hour",
+        "Departures by hour",
+        """
+-- Average departures per day in each Pacific hour, over the complete service days.
+SELECT
+  route,
+  hour(convert_timezone('America/Los_Angeles', departed_at)) AS pacific_hour,
+  count(*) / (SELECT count(DISTINCT service_date) FROM gold_route_daily) AS departures_per_day
+FROM gold_ferry_trips
+WHERE route IS NOT NULL
+  AND service_date IN (SELECT service_date FROM gold_route_daily)
+GROUP BY ALL
+""",
+    ),
+    (
+        "fleet",
+        "Fleet summary",
+        """
+SELECT
+  vessel_name,
+  vessel_class,
+  mode(main_route) AS usual_route,
+  count(*) AS days_reporting,
+  count_if(trips > 0) AS days_sailing,
+  sum(trips) AS sailings,
+  round(sum(distance_km)) AS distance_km
+FROM gold_vessel_daily
+GROUP BY vessel_name, vessel_class
+ORDER BY days_sailing DESC
+""",
+    ),
+    (
+        "fleet_days",
+        "Ferries sailing per day",
+        """
+SELECT service_date, 'Sailing' AS status, count_if(trips > 0) AS ferries FROM gold_vessel_daily GROUP BY service_date
+UNION ALL
+SELECT service_date, 'Reporting, not sailing', count_if(trips = 0) FROM gold_vessel_daily GROUP BY service_date
+""",
+    ),
+    (
+        "delays_headline",
+        "Slow crossings, all routes",
+        """
+SELECT count_if(is_slow) AS slow_crossings, round(100 * avg(CAST(is_slow AS INT)), 1) AS pct_slow
+FROM gold_crossing_delays
+""",
+    ),
+    (
+        "delays_route",
+        "Slow crossings per route",
+        """
+SELECT
+  route,
+  count(*) AS crossings,
+  round(100 * avg(CAST(is_slow AS INT)), 1) AS pct_slow,
+  round(avg(greatest(minutes_over_usual, 0)), 1) AS avg_minutes_lost
+FROM gold_crossing_delays
+GROUP BY route
+ORDER BY pct_slow DESC
+""",
+    ),
+    (
+        "delays_hour",
+        "Slow crossings per departure hour",
+        """
+SELECT departure_hour_pacific AS pacific_hour, round(100 * avg(CAST(is_slow AS INT)), 1) AS pct_slow
+FROM gold_crossing_delays
+GROUP BY departure_hour_pacific
+""",
+    ),
+    (
+        "delays_day",
+        "Slow crossings per day",
+        """
+SELECT
+  service_date,
+  count(*) AS crossings,
+  count_if(is_slow) AS slow_crossings,
+  round(100 * avg(CAST(is_slow AS INT)), 1) AS pct_slow
+FROM gold_crossing_delays
+GROUP BY service_date
+ORDER BY pct_slow DESC
+""",
+    ),
+    (
+        "quality",
+        "Data quality per loaded day",
+        """
+SELECT ais_date, bronze_rows, fleet_bronze_rows, wsf_positions, fleet_rows_kept_pct, vessels_reporting
+FROM gold_data_quality_daily
+""",
+    ),
+]
+
+
+def field(name, expr=None):
+    return {"name": name, "expression": expr or f"`{name}`"}
+
+
+def chart(name, title, dataset, kind, x, y, color=None, version=3, sort_by=None):
+    """x, y, color: (field_name, expression, scale, display_name)."""
+    enc, fields = {}, []
+    for axis, f in (("x", x), ("y", y), ("color", color)):
+        if f is None:
+            continue
+        fname, expr, scale, label = f
+        fields.append(field(fname, expr))
+        e = {"fieldName": fname, "scale": {"type": scale}, "displayName": label}
+        if axis == "y" and scale == "categorical" and sort_by:
+            e["scale"]["sort"] = {"by": sort_by}
+        if axis != "color":
+            e["axis"] = {"title": label}
+        enc[axis] = e
+    return {
+        "name": name,
+        "queries": [
+            {"name": "main_query", "query": {"datasetName": dataset, "disaggregated": False, "fields": fields}}
+        ],
+        "spec": {
+            "version": version,
+            "widgetType": kind,
+            "encodings": enc,
+            "frame": {"showTitle": True, "title": title},
+        },
+    }
+
+
+def counter(name, title, column, dataset="headline"):
+    f = f"sum({column})"
+    return {
+        "name": name,
+        "queries": [
+            {
+                "name": "main_query",
+                "query": {"datasetName": dataset, "disaggregated": False, "fields": [field(f, f"SUM(`{column}`)")]},
+            }
+        ],
+        "spec": {
+            "version": 2,
+            "widgetType": "counter",
+            "encodings": {
+                "value": {
+                    "fieldName": f,
+                    "displayName": title,
+                    "format": {
+                        "type": "number-plain",
+                        "abbreviation": "compact",
+                        "decimalPlaces": {"type": "max", "places": 1},
+                    },
+                }
+            },
+            "frame": {"showTitle": True, "title": title},
+        },
+    }
+
+
+COLUMN_DEFAULTS = {
+    "visible": True,
+    "alignContent": "left",
+    "allowHTML": False,
+    "allowSearch": False,
+    "booleanValues": ["false", "true"],
+    "highlightLinks": False,
+    "imageHeight": "",
+    "imageWidth": "",
+    "imageTitleTemplate": "{{ @ }}",
+    "imageUrlTemplate": "{{ @ }}",
+    "linkOpenInNewTab": True,
+    "linkTextTemplate": "{{ @ }}",
+    "linkTitleTemplate": "{{ @ }}",
+    "linkUrlTemplate": "{{ @ }}",
+    "preserveWhitespace": False,
+    "useMonospaceFont": False,
+}
+
+
+def table(name, title, dataset, columns):
+    """columns: (field_name, display_name, kind) with kind string / integer / float."""
+    cols = []
+    for i, (fname, label, kind) in enumerate(columns):
+        c = {
+            "fieldName": fname,
+            "displayName": label,
+            "title": label,
+            "type": kind,
+            "order": 100000 + i,
+            **COLUMN_DEFAULTS,
+        }
+        if kind == "string":
+            c["displayAs"] = "string"
+        else:
+            c["displayAs"] = "number"
+            c["alignContent"] = "right"
+            c["numberFormat"] = "0,0" if kind == "integer" else "0,0.0"
+        cols.append(c)
+    return {
+        "name": name,
+        "queries": [
+            {
+                "name": "main_query",
+                "query": {"datasetName": dataset, "disaggregated": True, "fields": [field(c[0]) for c in columns]},
+            }
+        ],
+        "spec": {
+            "version": 1,
+            "widgetType": "table",
+            "encodings": {"columns": cols},
+            "allowHTMLByDefault": False,
+            "condensed": True,
+            "invisibleColumns": [],
+            "itemsPerPage": 25,
+            "paginationSize": "default",
+            "withRowNumber": False,
+            "frame": {"showTitle": True, "title": title},
+        },
+    }
+
+
+def text(name, *paragraphs):
+    return {"name": name, "multilineTextboxSpec": {"lines": [p + "\n" for p in paragraphs[:-1]] + [paragraphs[-1]]}}
+
+
+def at(widget, x, y, w, h):
+    return {"widget": widget, "position": {"x": x, "y": y, "width": w, "height": h}}
+
+
+DAY = ("service_date", "`service_date`", "temporal", "Service day")
+MONTH = ("monthly(service_date)", 'DATE_TRUNC("MONTH", `service_date`)', "temporal", "Month")
+ROUTE = ("route", "`route`", "categorical", "Route")
+
+overview = [
+    at(
+        text(
+            "intro",
+            "# Washington State Ferries in 2025",
+            "Every crossing of the 21 WSF ferries in 2025, found in the AIS positions the vessels broadcast "
+            "(public data from NOAA). A day is a WSF service day: 3 a.m. to 3 a.m. Pacific time. "
+            "The first and last days of the year, which the data covers only in part, are left out.",
+        ),
+        0,
+        0,
+        6,
+        2,
+    ),
+    at(counter("sailings", "Sailings in 2025", "sailings"), 0, 2, 2, 3),
+    at(counter("ferries", "Ferries in service", "ferries"), 2, 2, 2, 3),
+    at(counter("distance", "Kilometres sailed", "distance_km"), 4, 2, 2, 3),
+    at(
+        chart(
+            "daily_sailings",
+            "Sailings per day, all routes",
+            "route_days",
+            "line",
+            DAY,
+            ("sum(trips)", "SUM(`trips`)", "quantitative", "Sailings"),
+        ),
+        0,
+        5,
+        6,
+        6,
+    ),
+    at(
+        chart(
+            "route_sailings",
+            "Which routes sail most? Sailings per day",
+            "route_days",
+            "bar",
+            ("avg(trips)", "AVG(`trips`)", "quantitative", "Sailings per day"),
+            ROUTE,
+            sort_by="x-reversed",
+        ),
+        0,
+        11,
+        3,
+        7,
+    ),
+    at(
+        chart(
+            "monthly_by_route",
+            "Summer adds sailings on some routes: sailings per day, by month",
+            "route_days",
+            "line",
+            MONTH,
+            ("avg(trips)", "AVG(`trips`)", "quantitative", "Sailings per day"),
+            ROUTE,
+        ),
+        3,
+        11,
+        3,
+        7,
+    ),
+]
+
+routes_page = [
+    at(
+        table(
+            "route_table",
+            "Routes in 2025 (summer: June to August, winter: December to February)",
+            "routes",
+            [
+                ("route", "Route", "string"),
+                ("sailings_per_day", "Sailings/day", "float"),
+                ("summer_sailings_per_day", "Summer", "float"),
+                ("winter_sailings_per_day", "Winter", "float"),
+                ("boats_per_day", "Boats", "float"),
+                ("avg_crossing_minutes", "Crossing (min)", "float"),
+                ("p90_crossing_minutes", "Slowest 10% (min)", "float"),
+            ],
+        ),
+        0,
+        0,
+        6,
+        6,
+    ),
+    at(
+        chart(
+            "by_hour",
+            "When do the ferries leave? Departures per day by Pacific hour",
+            "departures_by_hour",
+            "bar",
+            ("pacific_hour", "`pacific_hour`", "categorical", "Hour (Pacific)"),
+            ("sum(departures_per_day)", "SUM(`departures_per_day`)", "quantitative", "Departures per day"),
+            ROUTE,
+        ),
+        0,
+        6,
+        6,
+        7,
+    ),
+    at(
+        chart(
+            "reliability",
+            "How much longer the slowest 10% of crossings take (minutes over the average)",
+            "route_days",
+            "line",
+            MONTH,
+            ("avg(p90_extra_minutes)", "AVG(`p90_extra_minutes`)", "quantitative", "Minutes over the average"),
+            ROUTE,
+        ),
+        0,
+        13,
+        6,
+        7,
+    ),
+]
+
+delays_page = [
+    at(
+        text(
+            "delays_intro",
+            "## Slow crossings",
+            "A crossing is slow when it takes 5 minutes or more longer than the usual time of its leg (the median "
+            "crossing time in one direction between two terminals, over 2025). The timetable is not in the data, "
+            "so this is time lost at sea, by weather, traffic or waiting for a free slip, not a late departure.",
+        ),
+        0,
+        0,
+        6,
+        2,
+    ),
+    at(counter("pct_slow", "Slow crossings (%)", "pct_slow", "delays_headline"), 0, 2, 3, 3),
+    at(counter("slow_count", "Slow crossings in 2025", "slow_crossings", "delays_headline"), 3, 2, 3, 3),
+    at(
+        chart(
+            "slow_by_route",
+            "Which routes lose time? Share of slow crossings (%)",
+            "delays_route",
+            "bar",
+            ("sum(pct_slow)", "SUM(`pct_slow`)", "quantitative", "Slow crossings (%)"),
+            ROUTE,
+            sort_by="x-reversed",
+        ),
+        0,
+        5,
+        3,
+        7,
+    ),
+    at(
+        chart(
+            "slow_by_hour",
+            "When? Share of slow crossings by departure hour (%)",
+            "delays_hour",
+            "bar",
+            ("pacific_hour", "`pacific_hour`", "categorical", "Hour (Pacific)"),
+            ("sum(pct_slow)", "SUM(`pct_slow`)", "quantitative", "Slow crossings (%)"),
+        ),
+        3,
+        5,
+        3,
+        7,
+    ),
+    at(
+        chart(
+            "slow_by_day",
+            "Share of slow crossings per day (%)",
+            "delays_day",
+            "line",
+            DAY,
+            ("sum(pct_slow)", "SUM(`pct_slow`)", "quantitative", "Slow crossings (%)"),
+        ),
+        0,
+        12,
+        6,
+        6,
+    ),
+    at(
+        table(
+            "worst_days",
+            "The days with the most slow crossings",
+            "delays_day",
+            [
+                ("service_date", "Service day", "string"),
+                ("crossings", "Crossings", "integer"),
+                ("slow_crossings", "Slow", "integer"),
+                ("pct_slow", "Slow (%)", "float"),
+            ],
+        ),
+        0,
+        18,
+        6,
+        8,
+    ),
+]
+
+fleet_page = [
+    at(
+        chart(
+            "days_sailing",
+            "Days in service per ferry",
+            "fleet",
+            "bar",
+            ("sum(days_sailing)", "SUM(`days_sailing`)", "quantitative", "Days with at least one sailing"),
+            ("vessel_name", "`vessel_name`", "categorical", "Ferry"),
+            ("vessel_class", "`vessel_class`", "categorical", "Class"),
+            sort_by="x-reversed",
+        ),
+        0,
+        0,
+        3,
+        8,
+    ),
+    at(
+        chart(
+            "distance_per_ferry",
+            "Kilometres sailed per ferry",
+            "fleet",
+            "bar",
+            ("sum(distance_km)", "SUM(`distance_km`)", "quantitative", "Kilometres"),
+            ("vessel_name", "`vessel_name`", "categorical", "Ferry"),
+            ("vessel_class", "`vessel_class`", "categorical", "Class"),
+            sort_by="x-reversed",
+        ),
+        3,
+        0,
+        3,
+        8,
+    ),
+    at(
+        chart(
+            "fleet_days",
+            "Ferries sailing, and ferries reporting without sailing, per day",
+            "fleet_days",
+            "bar",
+            DAY,
+            ("sum(ferries)", "SUM(`ferries`)", "quantitative", "Ferries"),
+            ("status", "`status`", "categorical", "Status"),
+        ),
+        0,
+        8,
+        6,
+        6,
+    ),
+    at(
+        table(
+            "fleet_table",
+            "The fleet in 2025",
+            "fleet",
+            [
+                ("vessel_name", "Ferry", "string"),
+                ("vessel_class", "Class", "string"),
+                ("usual_route", "Usual route", "string"),
+                ("days_reporting", "Days reporting", "integer"),
+                ("days_sailing", "Days sailing", "integer"),
+                ("sailings", "Sailings", "integer"),
+                ("distance_km", "Kilometres", "integer"),
+            ],
+        ),
+        0,
+        14,
+        6,
+        9,
+    ),
+]
+
+quality_page = [
+    at(
+        text(
+            "quality_intro",
+            "## Can these numbers be trusted?",
+            "One row per day loaded from NOAA (UTC days). Bronze holds every passenger vessel; silver keeps the "
+            "21 WSF ferries, without duplicates, unreadable rows, positions outside Puget Sound and lone positions "
+            "far off a ferry's track. A day with few ferries reporting has fewer sailings because of missing "
+            "data, not missing ferries.",
+        ),
+        0,
+        0,
+        6,
+        2,
+    ),
+    at(
+        chart(
+            "kept",
+            "Share of the fleet's bronze rows kept in silver (%)",
+            "quality",
+            "line",
+            ("ais_date", "`ais_date`", "temporal", "Day (UTC)"),
+            ("avg(fleet_rows_kept_pct)", "AVG(`fleet_rows_kept_pct`)", "quantitative", "% kept"),
+        ),
+        0,
+        2,
+        3,
+        6,
+    ),
+    at(
+        chart(
+            "reporting",
+            "Ferries reporting a position",
+            "quality",
+            "line",
+            ("ais_date", "`ais_date`", "temporal", "Day (UTC)"),
+            ("sum(vessels_reporting)", "SUM(`vessels_reporting`)", "quantitative", "Ferries"),
+        ),
+        3,
+        2,
+        3,
+        6,
+    ),
+    at(
+        chart(
+            "positions",
+            "WSF positions kept per day",
+            "quality",
+            "line",
+            ("ais_date", "`ais_date`", "temporal", "Day (UTC)"),
+            ("sum(wsf_positions)", "SUM(`wsf_positions`)", "quantitative", "Positions"),
+        ),
+        0,
+        8,
+        6,
+        6,
+    ),
+]
+
+dashboard = {
+    "datasets": [{"name": n, "displayName": d, "queryLines": lines(q)} for n, d, q in DATASETS],
+    "pages": [
+        {"name": "overview", "displayName": "2025 at a glance", "pageType": "PAGE_TYPE_CANVAS", "layout": overview},
+        {"name": "routes", "displayName": "Routes", "pageType": "PAGE_TYPE_CANVAS", "layout": routes_page},
+        {"name": "delays", "displayName": "Delays", "pageType": "PAGE_TYPE_CANVAS", "layout": delays_page},
+        {"name": "fleet", "displayName": "Fleet", "pageType": "PAGE_TYPE_CANVAS", "layout": fleet_page},
+        {"name": "quality", "displayName": "Data quality", "pageType": "PAGE_TYPE_CANVAS", "layout": quality_page},
+    ],
+}
+with open("src/dashboard/ferries.lvdash.json", "w") as f:
+    json.dump(dashboard, f, indent=2)
+    f.write("\n")
+print("widgets", sum(len(p["layout"]) for p in dashboard["pages"]), "datasets", len(DATASETS))

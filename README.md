@@ -19,14 +19,17 @@ Databricks Free Edition.
 | `gold_ferry_trips` | Every sailing: which ferry, from which terminal to which, on which route, when, how long, how fast |
 | `gold_route_daily` | How many sailings does each route run per day, with how many boats, and how long do they take? |
 | `gold_vessel_daily` | What did each ferry do each day: sailings, minutes under way, distance, usual route? |
+| `gold_crossing_delays` | Which crossings took longer than usual, on which routes, at what time of day? |
 | `gold_data_quality_daily` | For each day loaded: how many rows came in, how many were kept, how many ferries reported? |
 
 A day is a WSF **service day**: from 3 a.m. to 3 a.m. Pacific time, so a
 1 a.m. sailing counts with the evening before, as in WSF's timetables. The
 daily tables hold complete service days only.
 
-The dashboard `Washington State Ferries 2025` reads these tables. It has four
-pages: the year at a glance, the routes, the fleet, and data quality.
+The dashboard `Washington State Ferries 2025` reads these tables. It has five
+pages: the year at a glance, the routes, delays, the fleet, and data quality.
+Its charts are written in `scripts/build_dashboard.py`, which generates the
+dashboard file: change a chart there, run it, and deploy.
 
 ![The dashboard Washington State Ferries 2025](docs/ferries-dashboard.png)
 
@@ -50,6 +53,11 @@ From the 364 complete service days of 2025 (1 January to 30 December):
   to predict.** The slowest 10% of sailings there take 25 minutes longer
   than the average: 30 in summer, 22 in winter. On every other route the gap
   is under 5 minutes.
+- **One crossing in 20 is slow**: 5 minutes or more over the usual time of
+  its leg. The San Juan Islands lose time most often (10% of crossings),
+  then Bremerton and Fauntleroy (about 6.5%); Point Defiance least (1.7%).
+  The afternoon rush is the worst time: 7.8% of 4 p.m. departures are slow,
+  against 1 to 2% early in the morning. The season makes little difference.
 - **The busiest days were late-summer Fridays**: 8 August, 29 August and
   19 September, with 476 sailings each. Friday is the busiest day of the
   week and Saturday the quietest, but the gap is small (433 against 407).
@@ -98,7 +106,8 @@ NOAA archive --> backfill job --> bronze --> silver --> gold --> dashboard
       speed, and its service date.
 
    The daily tables are built from the sailings: per route, per ferry, and
-   for data quality.
+   for data quality. `gold_crossing_delays` compares each crossing with the
+   usual (median) time of its leg.
 
 Silver and gold are one Lakeflow declarative pipeline, `ferry_lakehouse_etl`,
 written in PySpark. Every rule is a plain function in
@@ -143,8 +152,8 @@ src/ferry_lakehouse/
   transforms/                  bronze, silver, geo, trips, marts: every rule
   reference/                   wsf_vessels.csv, wsf_terminals.csv, wsf_routes.csv
 src/ferry_lakehouse_etl/       the pipeline: one thin file per table
-src/dashboard/                 the dashboard definition
-scripts/                       one-off scripts: the bronze copy, the terminal refresh
+src/dashboard/                 the dashboard definition, generated
+scripts/                       the dashboard generator; one-off scripts: the bronze copy, the terminal refresh
 docs/                          the first version of the project, the picture above
 tests/unit/                    offline tests, pure Python and local Spark
 tests/integration/             the same transforms on Databricks compute
@@ -366,6 +375,10 @@ Without it, validation fails with "run_as section must specify exactly one ident
 - **No schedule.** The pipeline is run by hand or by the deploy workflow;
   bronze is a fixed year. A live feed would be a bronze table in the
   pipeline, loaded with Auto Loader.
+- **A slow crossing is not a late ferry.** The 2025 timetables are not in
+  the data (WSDOT's schedule API serves current schedules only), so a ferry
+  that left late but crossed in the usual time is not counted, and time lost
+  at the dock is not measured.
 - **A published dashboard can show earlier figures.** Databricks caches the
   query results; the refresh button reloads them.
 
