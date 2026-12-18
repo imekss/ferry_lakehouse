@@ -155,3 +155,29 @@ share a virtualenv with plain `pyspark`. They compute on in-memory data and
 never write to a table.
 
 Lint and format: `uv run ruff check . && uv run ruff format --check .`
+
+## CI
+
+`.github/workflows/ci.yml` runs on every pull request and every push to `main`:
+
+| Job | Steps | Needs |
+|---|---|---|
+| **Lint, test, build** | `uv sync --locked` → ruff check → ruff format check → `pytest` (pure Python + local PySpark on Java 17) → build the wheel and check its contents | nothing |
+| **Databricks bundle validate** | `databricks bundle validate -t dev` — read-only, deploys nothing | workspace auth (below); skipped until configured |
+
+Actions are pinned to commit SHAs; `--locked` fails the build if `uv.lock` is stale.
+
+### Enabling `bundle validate` (one-time)
+
+CI authenticates with **GitHub OIDC** — no Databricks token is stored in GitHub:
+
+1. In the Databricks account console, create a service principal and give it
+   access to the workspace (and `USE CATALOG` on `ferrylakehouse`).
+2. Add a federation policy to that service principal:
+   issuer `https://token.actions.githubusercontent.com`,
+   audience = your Databricks account ID,
+   subject `repo:imekss/ferry_lakehouse:pull_request` (add `repo:imekss/ferry_lakehouse:ref:refs/heads/main` for pushes to main).
+3. In GitHub → Settings → Secrets and variables → Actions → **Variables**, add
+   `DATABRICKS_HOST` (workspace URL) and `DATABRICKS_CLIENT_ID` (the service principal's application ID).
+
+The same service principal is what prod deploys should `run_as` (next step: CD).
