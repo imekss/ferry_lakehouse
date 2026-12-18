@@ -62,14 +62,16 @@ From the 364 complete service days of 2025 (1 January to 30 December):
   The afternoon rush is the worst time: 7.8% of 4 p.m. departures are slow,
   against 1 to 2% early in the morning. The season makes little difference.
 - **Wind matters only in storms, and only on open water.** Up to gusts of
-  40 knots the share of slow crossings barely moves (4.6% to 5.5%); above
-  40 knots it doubles, to 10.4%. Exposed crossings feel it: in gusts of
-  30 knots or more, 7.8% of Port Townsend crossings are slow against 2.7% in
-  calm weather, and 15.2% in the San Juan Islands against 9.5%. Sheltered
+  40 knots the share of slow crossings barely moves (4.7% to 5.5%); above
+  40 knots it doubles, to 11.2%. Exposed crossings feel it: in gusts of
+  30 knots or more, 8.2% of Port Townsend crossings are slow against 2.7% in
+  calm weather, and 16% in the San Juan Islands against 9.5%. Sheltered
   routes such as Bainbridge and Point Defiance show no effect.
-- **Storms cancel sailings on two routes.** On days with gusts of 40 knots
-  or more, Port Townsend / Coupeville ran 89% of a usual day's sailings and
-  Fauntleroy / Vashon / Southworth 89%; every other route ran 95% or more.
+- **Storms cut sailings on a few routes, but never a whole day.** On days
+  with gusts of 40 knots or more, Fauntleroy / Vashon / Southworth ran 87% of
+  a usual day's sailings, Port Townsend / Coupeville 89% and Seattle /
+  Bremerton 92%; every other route ran 95% or more. No route went a whole
+  day without a sailing in 2025.
   The storm of 15 December (gusts of 63 knots at Mukilteo) is one of the
   worst days for slow crossings. The worst one, 1 March, was calm: half the
   Point Defiance crossings were slow all day, which points to a problem on
@@ -143,13 +145,14 @@ read, call the function and declare the checks.
 - The pipeline update fails when a position has no valid MMSI, no time or no
   ferry name; when a sailing starts and ends at the same terminal, takes no
   time, or would need more than 25 knots; when a route day has no sailings;
-  or when a ferry day has no ferry or no date; when a weather hour has no
-  route or time, or a route day has no usual number of sailings.
+  or when a ferry day has no ferry or no date; or when a weather hour has
+  no route or time.
 - The reference files are checked when they are read: an MMSI that is not
   nine digits or is listed twice, a terminal outside Puget Sound, a route
   between unknown terminals or listed twice. Any of these stops the update.
 - The weather load fails when Open-Meteo answers in other units than asked
-  (knots, millimetres, UTC), so a change on their side cannot mix units.
+  (knots, millimetres) or in another time zone than UTC, so a change on
+  their side cannot mix units or shift the hours.
 - Counted, not rejected: positions faster than 45 knots, sailings without a
   route (a ferry moving between routes or to the shipyard: 117 in 2025), and
   days with fewer than 15 ferries reporting, and crossings or route days
@@ -418,7 +421,13 @@ Without it, validation fails with "run_as section must specify exactly one ident
 - **The weather is modelled, not measured.** Open-Meteo's archive is a
   reanalysis on cells of about 25 km, so it gives the weather of the area,
   not of the crossing: Fauntleroy and Bremerton fall in the same cell. Gusts
-  are the model's, and fog and visibility are not in it.
+  are the model's, and fog and visibility are not in it. The archive labels
+  an hour by its end (rain at 15:00 fell from 14:00 to 15:00), so a crossing
+  that left at 14:50 gets the row labelled 15:00.
+- **A day with fewer sailings is not always a cancelled one.** A day is
+  compared with the same weekday in the same quarter, but WSF's schedule
+  seasons do not start on quarter days, and a day when ferries stopped
+  reporting also has fewer sailings. The data quality page shows those days.
 - **A published dashboard can show earlier figures.** Databricks caches the
   query results; the refresh button reloads them.
 

@@ -21,7 +21,7 @@ tables = Tables.from_conf(spark.conf)
     ),
     cluster_by=["service_date"],
 )
-@dp.expect_or_fail("has_usual_trips", "usual_trips > 0")
+@dp.expect("runs_usually", "usual_trips > 0")  # warn only: a route that does not run on some weekdays
 @dp.expect("has_weather", "max_gust_kn IS NOT NULL")  # warn only: a day outside the loaded weather range
 def gold_route_weather_daily():
     return route_weather_daily(

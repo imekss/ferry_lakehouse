@@ -23,7 +23,7 @@ def payload(hours=2, **unit_overrides):
     hourly = {"time": [f"2025-03-01T{h:02d}:00" for h in range(hours)]}
     for name in HOURLY:
         hourly[name] = [float(h) for h in range(hours)]
-    return {"hourly_units": {**UNITS, **unit_overrides}, "hourly": hourly}
+    return {"utc_offset_seconds": 0, "hourly_units": {**UNITS, **unit_overrides}, "hourly": hourly}
 
 
 class TestArchiveUrl:
@@ -50,6 +50,13 @@ class TestHourlyRows:
         """Wind in km/h instead of knots would quietly triple every wind speed."""
         with pytest.raises(ValueError, match="wind_speed_10m"):
             hourly_rows(payload(wind_speed_10m="km/h"))
+
+    def test_fails_when_the_times_are_not_utc(self):
+        """Pacific times read as UTC would put every crossing 7 or 8 hours off its weather."""
+        local = payload()
+        local["utc_offset_seconds"] = -28800
+        with pytest.raises(ValueError, match="UTC"):
+            hourly_rows(local)
 
     def test_fails_on_columns_of_different_lengths(self):
         broken = payload(hours=2)

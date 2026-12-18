@@ -189,7 +189,7 @@ SELECT
   count_if(max_gust_kn >= 40) AS storm_days
 FROM gold_route_weather_daily
 GROUP BY route
-ORDER BY pct_storm
+ORDER BY pct_storm NULLS LAST
 """,
     ),
     (

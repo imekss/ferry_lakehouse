@@ -168,7 +168,7 @@
         "  count_if(max_gust_kn >= 40) AS storm_days\n",
         "FROM gold_route_weather_daily\n",
         "GROUP BY route\n",
-        "ORDER BY pct_storm"
+        "ORDER BY pct_storm NULLS LAST"
       ]
     },
     {

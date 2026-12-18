@@ -60,9 +60,11 @@ def fetch(url: str, timeout: int = 120) -> dict:
 def hourly_rows(payload: dict) -> list[tuple]:
     """
     One tuple per hour: (time, *HOURLY), values as returned (None where the
-    archive has no value). Raises when the units or the lengths are not what
-    was asked for.
+    archive has no value). Raises when the times are not UTC, or the units or
+    the lengths are not what was asked for.
     """
+    if payload.get("utc_offset_seconds") != 0:
+        raise ValueError(f"Open-Meteo times are not UTC: offset {payload.get('utc_offset_seconds')} s")
     units = payload.get("hourly_units", {})
     wrong = {k: units.get(k) for k, v in EXPECTED_UNITS.items() if units.get(k) != v}
     if wrong:

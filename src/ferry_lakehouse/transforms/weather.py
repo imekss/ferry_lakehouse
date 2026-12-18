@@ -6,6 +6,11 @@ The weather of a route is read at the middle of its terminals
 (``reference.route_weather_points``), hour by hour, in UTC. A crossing gets
 the hour it departed in. A route day gets the hours of its service day,
 3 a.m. to 3 a.m. Pacific.
+
+The archive labels an hour by its end: rain at 15:00 is the rain of 14:00 to
+15:00, and so is the strongest gust. So the hour a crossing departed in,
+14:00 to 15:00, is the row labelled 15:00 (whose wind speed is the reading at
+15:00, the end of that hour).
 """
 
 from __future__ import annotations
@@ -42,23 +47,30 @@ def weather_hourly(bronze: DataFrame) -> DataFrame:
 
 def crossing_weather(delays: DataFrame, weather: DataFrame) -> DataFrame:
     """Each crossing with the weather of its route in the hour it departed. No weather: NULLs."""
-    hourly = weather.select("route", "hour_utc", "wind_kn", "gust_kn", "precipitation_mm")
-    return delays.withColumn("hour_utc", F.date_trunc("HOUR", "departed_at")).join(
-        hourly, ["route", "hour_utc"], "left"
+    hourly = weather.select("route", F.col("hour_utc").alias("_hour_end"), "wind_kn", "gust_kn", "precipitation_mm")
+    return (
+        delays.withColumn("_hour_end", F.date_trunc("HOUR", "departed_at") + F.expr("INTERVAL 1 HOUR"))
+        .join(hourly, ["route", "_hour_end"], "left")
+        .drop("_hour_end")
     )
 
 
 def route_weather_daily(route_daily: DataFrame, weather: DataFrame) -> DataFrame:
     """
-    One row per route and complete service day: sailings, the usual number
-    of sailings for that route on that weekday in that quarter (the median),
-    and the day's weather: strongest gust, average wind, total rain.
+    One row per route and complete service day, days without a sailing
+    included: sailings, the usual number of sailings for that route on that
+    weekday in that quarter of that year (the median), and the day's weather:
+    strongest gust, average wind, total rain.
 
     Schedules change by season and weekday, so a day is compared with days
-    like it. A day well under its usual count lost sailings.
+    like it. A day well under its usual count lost sailings; a day with none
+    is the clearest case, so every route gets every service day that any
+    route has, with 0 sailings where it ran none.
     """
+    hour_covered = F.col("hour_utc") - F.expr("INTERVAL 1 HOUR")  # the start of the hour a row covers
     daily_weather = (
-        weather.withColumn("service_date", service_date("hour_utc"))
+        weather.withColumn("_covered", hour_covered)
+        .withColumn("service_date", service_date("_covered"))
         .groupBy("route", "service_date")
         .agg(
             F.max("gust_kn").alias("max_gust_kn"),
@@ -66,10 +78,18 @@ def route_weather_daily(route_daily: DataFrame, weather: DataFrame) -> DataFrame
             F.round(F.sum("precipitation_mm"), 1).alias("precipitation_mm"),
         )
     )
-    alike = Window.partitionBy("route", F.dayofweek("service_date"), F.quarter("service_date"))
+    days = route_daily.select("service_date").distinct()
+    routes = route_daily.select("route").distinct()
+    trips = route_daily.select("route", "service_date", "trips")
+    alike = Window.partitionBy("route", F.year("service_date"), F.quarter("service_date"), F.dayofweek("service_date"))
     return (
-        route_daily.select("route", "service_date", "trips")
+        routes.crossJoin(days)
+        .join(trips, ["route", "service_date"], "left")
+        .withColumn("trips", F.coalesce("trips", F.lit(0)).cast("bigint"))
         .withColumn("usual_trips", F.expr("percentile(trips, 0.5)").over(alike))
-        .withColumn("pct_of_usual", F.round(F.col("trips") * 100.0 / F.col("usual_trips"), 1))
+        .withColumn(
+            "pct_of_usual",
+            F.when(F.col("usual_trips") > 0, F.round(F.col("trips") * 100.0 / F.col("usual_trips"), 1)),
+        )
         .join(daily_weather, ["route", "service_date"], "left")
     )
