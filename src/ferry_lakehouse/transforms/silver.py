@@ -1,5 +1,9 @@
 """
-Silver: typed, valid, de-duplicated vessel positions inside the WSF area.
+Silver: typed, valid, de-duplicated positions of the WSF ferries.
+
+``clean_positions`` types and validates any vessel's positions;
+``wsf_positions`` then keeps the WSF fleet only and drops lone positions that
+are impossibly far from both their neighbours.
 
 Every cast uses ``try_cast`` / ``try_to_timestamp``: with ANSI mode on (the
 default in Spark 4 and Databricks serverless) a plain ``cast`` of one bad
@@ -9,10 +13,11 @@ then dropped by the validity filters below.
 
 from __future__ import annotations
 
-from pyspark.sql import Column, DataFrame
+from pyspark.sql import Column, DataFrame, Window
 from pyspark.sql import functions as F
 
 from ferry_lakehouse.config.settings import BoundingBox
+from ferry_lakehouse.transforms.geo import METRES_PER_NAUTICAL_MILE, haversine_m
 
 # AIS "not available" sentinels (ITU-R M.1371).
 HEADING_NOT_AVAILABLE = 511.0
@@ -76,3 +81,48 @@ def clean_positions(bronze: DataFrame, area: BoundingBox) -> DataFrame:
     typed = type_positions(bronze)
     valid = typed.where(F.col("mmsi").between(MMSI_MIN, MMSI_MAX) & F.col("base_date_time").isNotNull() & in_area(area))
     return valid.dropDuplicates(["mmsi", "base_date_time"])
+
+
+def keep_fleet(positions: DataFrame, vessels: DataFrame) -> DataFrame:
+    """
+    Keep the positions of the vessels in ``vessels`` (mmsi, vessel_name, vessel_class).
+
+    The name comes from the fleet list, not from AIS, where crews type it by
+    hand and it can be blank or spelled differently from one day to the next.
+    """
+    fleet = vessels.select("mmsi", "vessel_name", "vessel_class")
+    return positions.drop("vessel_name").join(F.broadcast(fleet), "mmsi")
+
+
+def drop_position_spikes(positions: DataFrame, max_knots: float) -> DataFrame:
+    """
+    Drop each position reached from the previous one, and left for the next
+    one, faster than ``max_knots``: a lone report far off the vessel's track.
+
+    A real move away is not a spike: the vessel stays at the new place, so the
+    position after it is close. The first and last positions of a vessel have
+    one neighbour only and are kept. Needs one row per (mmsi, base_date_time).
+    """
+    by_time = Window.partitionBy("mmsi").orderBy("base_date_time")
+    seconds = F.unix_timestamp("base_date_time").cast("double")
+
+    def knots_from(neighbour) -> Column:
+        metres = haversine_m(
+            F.col("latitude"), F.col("longitude"), neighbour(F.col("latitude")), neighbour(F.col("longitude"))
+        )
+        elapsed = F.abs(seconds - neighbour(seconds))
+        return metres / METRES_PER_NAUTICAL_MILE / (elapsed / 3600.0)
+
+    def lag(c: Column) -> Column:
+        return F.lag(c).over(by_time)
+
+    def lead(c: Column) -> Column:
+        return F.lead(c).over(by_time)
+
+    spike = (knots_from(lag) > max_knots) & (knots_from(lead) > max_knots)
+    return positions.withColumn("_spike", F.coalesce(spike, F.lit(False))).where(~F.col("_spike")).drop("_spike")
+
+
+def wsf_positions(bronze: DataFrame, vessels: DataFrame, area: BoundingBox, max_knots: float) -> DataFrame:
+    """Bronze AIS rows -> clean positions of the vessels in ``vessels``, without lone spikes."""
+    return drop_position_spikes(keep_fleet(clean_positions(bronze, area), vessels), max_knots)

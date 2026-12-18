@@ -21,7 +21,7 @@ tables = Tables.from_conf(spark.conf)
 @dp.expect_or_fail("different_terminals", "from_terminal_id <> to_terminal_id")
 @dp.expect_or_fail("positive_duration", "duration_minutes > 0")
 def gold_ferry_trips():
-    positions = spark.read.table(tables.silver("silver_ais_positions"))
+    positions = spark.read.table(tables.silver("silver_wsf_positions"))
     terminals = spark.read.table(tables.silver("silver_wsf_terminals"))
     return sessionize_trips(
         positions,

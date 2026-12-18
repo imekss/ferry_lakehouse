@@ -148,11 +148,17 @@ class GeoConfig:
 
     ``max_trip_minutes``: a terminal-to-terminal gap longer than this is a
     coverage gap or the vessel being out of service, not a crossing.
+
+    ``max_speed_knots``: a position reached from the one before, and left for
+    the one after, faster than this is a bad report and silver drops it. The
+    fastest WSF ferries do about 20 knots; in 2025, 99.9% of moves between
+    consecutive positions were under 24 knots.
     """
 
     area: BoundingBox = field(default_factory=lambda: BoundingBox(47.25, 48.75, -123.5, -122.2))
     terminal_radius_m: float = 300.0
     max_trip_minutes: int = 240
+    max_speed_knots: float = 40.0
 
 
 INGEST = AisIngestConfig()
