@@ -13,16 +13,17 @@ same way to dev and prod.
 | Layer  | Schema           | Contents                                                   |
 |--------|------------------|--------------------------------------------------------------|
 | Bronze | `bronze`         | `bronze_ais_positions` — NOAA AIS, passenger vessels (types 60-69), values as landed + lineage columns |
-| Silver | `*_silver`       | `silver_ais_positions` — typed, de-duplicated, Puget Sound only; `silver_ports_wsf` — WSF terminals |
-| Gold   | `*_gold`         | `gold_ferry_trips` — one row per terminal-to-terminal crossing |
+| Silver | `silver`         | `silver_ais_positions` — typed, de-duplicated, Puget Sound only; `silver_ports_wsf` — WSF terminals |
+| Gold   | `gold`           | `gold_ferry_trips` — one row per terminal-to-terminal crossing |
 
 - **Bronze** is one shared schema for every target. It holds a year of NOAA data, loaded once
   (2025 was copied from the first version of the project, see [docs/legacy.md](docs/legacy.md)),
   and the pipeline only reads it.
-- **Dev** builds silver and gold in a per-user sandbox — schemas are prefixed with your Databricks
-  username so multiple developers can work without colliding. A test run of the NOAA backfill in
-  dev writes to `<user>_bronze`, never to the shared bronze.
-- **Prod** deploys to shared, cleanly-named schemas (`bronze` / `silver` / `gold`).
+- **Silver and gold** are declared in the bundle (`resources/schemas.yml`). Prod uses `silver` and
+  `gold`; dev gets `dev_<user>_silver` and `dev_<user>_gold` from the bundle's development mode, so
+  developers do not collide. A test run of the NOAA backfill in dev writes to its own
+  `dev_<user>_bronze`, never to the shared bronze.
+- **Prod** can only be deployed from `main`.
 - The target workspace is taken from your active Databricks CLI profile (`~/.databrickscfg`),
   not hardcoded, so the same bundle can deploy anywhere.
 
@@ -82,7 +83,9 @@ How trips are derived (`transforms/trips.py`) — "gaps and islands":
   - `transforms/terminals.py`: Parse the WSF terminal feed.
   - `transforms/trips.py`: Positions → terminal-to-terminal trips.
 - `src/ferry_lakehouse_etl/`: The DLT pipeline (silver + gold), thin wrappers + expectations.
-- `resources/`: Bundle resource definitions (pipeline, job).
+- `resources/`: Bundle resource definitions (silver and gold schemas, pipeline, job).
+- `scripts/copy_legacy_bronze.py`: The one-off copy of the 2025 bronze from the first version.
+- `docs/legacy.md`: The first version's notebooks and tables, and what replaced them.
 - `tests/unit/`: Offline tests — pure Python and local PySpark.
 - `tests/integration/`: The same transforms on real Databricks compute via Databricks Connect.
 - `tests/fixtures/`: Saved source payloads, so tests never hit the network.
@@ -115,6 +118,13 @@ with this project. It's also possible to interact with it directly using the CLI
     databricks configure
     ```
 
+   Once per workspace, create the catalog and the shared bronze schema in the
+   SQL editor. The bundle creates the silver and gold schemas itself:
+    ```sql
+    CREATE CATALOG IF NOT EXISTS ferrylakehouse;
+    CREATE SCHEMA IF NOT EXISTS ferrylakehouse.bronze;
+    ```
+
 2. Deploy a development copy of this project:
     ```
     databricks bundle deploy --target dev
@@ -123,7 +133,7 @@ with this project. It's also possible to interact with it directly using the CLI
     called `[dev yourname] ferry_lakehouse_etl` to your workspace — find it under
     **Jobs & Pipelines**.
 
-3. Deploy a production copy:
+3. Deploy a production copy, from `main`:
     ```
     databricks bundle deploy --target prod
     ```

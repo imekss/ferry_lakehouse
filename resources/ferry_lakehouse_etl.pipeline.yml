@@ -27,7 +27,7 @@ resources:
       name: ferry_lakehouse_etl
       catalog: ${var.catalog}
       # Fallback target for any dataset that does not fully qualify itself.
-      schema: ${var.silver_schema}
+      schema: ${resources.schemas.silver.name}
       serverless: true
       root_path: "../src/ferry_lakehouse_etl"
 
@@ -37,8 +37,8 @@ resources:
       configuration:
         catalog: ${var.catalog}
         bronze_schema: ${var.bronze_schema}
-        silver_schema: ${var.silver_schema}
-        gold_schema: ${var.gold_schema}
+        silver_schema: ${resources.schemas.silver.name}
+        gold_schema: ${resources.schemas.gold.name}
 
       libraries:
         - glob:

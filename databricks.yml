@@ -1,11 +1,13 @@
 # Databricks Asset Bundle for ferry_lakehouse.
 # Docs: https://docs.databricks.com/dev-tools/bundles/
 #
-# Bronze: one shared schema for every target, only read by the pipeline.
-# Dev:  silver and gold in a per-user sandbox, prefixed with your username.
-# Prod: silver and gold in shared, clean-named schemas.
-# Host is taken from the CLI profile (~/.databrickscfg), not hardcoded,
-# so the same bundle can deploy to any workspace the active profile points at.
+# Two targets in one workspace and one catalog, separated by schema name:
+#   bronze  one shared schema, created by hand, only read by the pipeline
+#   dev     silver and gold in dev_<user>_silver / dev_<user>_gold; deployed by hand
+#   prod    silver and gold in silver / gold; deployed from main only
+#
+# No workspace is named here. Both targets use the host from your Databricks
+# CLI profile or from the DATABRICKS_HOST environment variable.
 bundle:
   name: ferry_lakehouse
   uuid: 66da5d55-d9fb-431e-9872-4e42493fa5c9
@@ -18,11 +20,10 @@ artifacts:
     type: whl
     build: uv build --wheel
 
-# Assigned per-target below. Notebooks/pipelines read these instead of
-# hardcoding catalog/schema names, so dev and prod stay isolated.
 variables:
   catalog:
-    description: Unity Catalog catalog
+    description: Unity Catalog catalog that holds every schema of this project. Created once by hand.
+    default: ferrylakehouse
   bronze_schema:
     description: >-
       Bronze schema the pipeline reads. One bronze is shared by every target:
@@ -34,33 +35,35 @@ variables:
     description: >-
       Schema the NOAA backfill job writes to. Dev writes to a personal sandbox,
       so a test load can never replace days in the shared bronze.
-  silver_schema:
-    description: Silver schema (cleaned positions, terminals, catchment)
-  gold_schema:
-    description: Gold schema (sessionized trips, enriched)
 
 targets:
   dev:
-    # 'mode: development' prefixes deployed resources with '[dev your_name]'
-    # and pauses schedules/triggers by default.
+    # Development mode prefixes job and pipeline names with "[dev <user>]" and
+    # schema names with "dev_<user>_", and pauses every schedule.
     # https://docs.databricks.com/dev-tools/bundles/deployment-modes.html
     mode: development
     default: true
     variables:
-      catalog: ferrylakehouse
-      backfill_schema: ${workspace.current_user.short_name}_bronze
-      silver_schema: ${workspace.current_user.short_name}_silver
-      gold_schema: ${workspace.current_user.short_name}_gold
+      backfill_schema: ${resources.schemas.bronze_sandbox.name}
+    # Dev only: where a test run of the NOAA backfill writes (dev_<user>_bronze).
+    resources:
+      schemas:
+        bronze_sandbox:
+          catalog_name: ${var.catalog}
+          name: bronze
+          comment: Personal sandbox for test loads of the NOAA backfill. The pipeline never reads it.
 
   prod:
     mode: production
+    # Deploying prod from any branch other than main is refused.
+    git:
+      branch: main
+    variables:
+      backfill_schema: ${var.bronze_schema}
+    # Production mode requires an explicit root path and permissions when the
+    # deployer is a user rather than a service principal.
     workspace:
       root_path: /Workspace/Users/${workspace.current_user.userName}/.bundle/${bundle.name}/${bundle.target}
-    variables:
-      catalog: ferrylakehouse
-      backfill_schema: bronze
-      silver_schema: silver
-      gold_schema: gold
     permissions:
       - user_name: ${workspace.current_user.userName}
         level: CAN_MANAGE
