@@ -15,6 +15,7 @@ dependencies = [
 [project.scripts]
 load_noaa = "ferry_lakehouse.jobs.load_noaa:main"
 load_weather = "ferry_lakehouse.jobs.load_weather:main"
+train_crossing_model = "ferry_lakehouse.jobs.train_crossing_model:main"
 
 [dependency-groups]
 # Local development: lint + offline tests, including PySpark tests on a local
@@ -26,6 +27,8 @@ dev = [
     "pyspark>=4.0,<4.1",
     "zstandard",
     "ipykernel",
+    "pandas",
+    "scikit-learn>=1.5,<1.8",
 ]
 # Integration tests against a live workspace via Databricks Connect.
 # databricks-connect ships its own patched pyspark, so it cannot share a venv

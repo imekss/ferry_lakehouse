@@ -1,0 +1,48 @@
+# Crossing-time models: train on gold_crossing_weather and write the test
+# months' predictions next to the gold tables. Manual, like the loads: it
+# only changes when gold does, so the deploy workflow runs it after the
+# pipeline when refresh_prod is set.
+#
+#   databricks bundle run crossing_model -t dev
+#
+# Each run is logged to the MLflow experiment in crossing_model.experiment.yml:
+# its scores, and both models.
+
+resources:
+  jobs:
+    crossing_model:
+      name: crossing_model
+      description: Train the crossing-time models and write their predictions for the test months to gold.
+
+      parameters:
+        - name: catalog
+          default: ${var.catalog}
+        - name: gold_schema
+          default: ${resources.schemas.gold.name}
+        - name: test_from
+          default: "2025-10-01"
+
+      tasks:
+        - task_key: train
+          environment_key: default
+          python_wheel_task:
+            package_name: ferry_lakehouse
+            entry_point: train_crossing_model
+            parameters:
+              - --catalog
+              - "{{job.parameters.catalog}}"
+              - --gold-schema
+              - "{{job.parameters.gold_schema}}"
+              - --test-from
+              - "{{job.parameters.test_from}}"
+              - --experiment-id
+              - ${resources.experiments.crossing_model_runs.id}
+
+      environments:
+        - environment_key: default
+          spec:
+            environment_version: "4"
+            dependencies:
+              - ../dist/*.whl
+              - scikit-learn>=1.5,<1.8
+              - mlflow-skinny>=2.20,<4

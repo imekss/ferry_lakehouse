@@ -15,7 +15,10 @@ tables = Tables.from_conf(spark.conf)
 
 @dp.materialized_view(
     name=tables.gold("gold_crossing_weather"),
-    comment="Per crossing on a WSF route: minutes over the usual time, and wind, gusts and rain when it departed.",
+    comment=(
+        "Per crossing on a WSF route: minutes over the usual time, and wind, gusts, wind direction "
+        "and rain when it departed."
+    ),
     cluster_by=["service_date"],
 )
 @dp.expect("has_weather", "gust_kn IS NOT NULL")  # warn only: a crossing outside the loaded weather range

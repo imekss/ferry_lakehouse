@@ -182,6 +182,82 @@
       ]
     },
     {
+      "name": "ml_scores",
+      "displayName": "Model scores on the test months",
+      "queryLines": [
+        "SELECT\n",
+        "  max(CASE WHEN name = 'mae_baseline' THEN value END) AS mae_baseline,\n",
+        "  max(CASE WHEN name = 'mae_model' THEN value END) AS mae_model,\n",
+        "  max(CASE WHEN name = 'slow_rate' THEN 100 * value END) AS pct_slow,\n",
+        "  max(CASE WHEN name = 'slow_rate_riskiest_tenth' THEN 100 * value END) AS pct_slow_riskiest,\n",
+        "  max(CASE WHEN name = 'auc' THEN value END) AS auc\n",
+        "FROM ml_crossing_model_report\n",
+        "WHERE section = 'score'"
+      ]
+    },
+    {
+      "name": "ml_calibration",
+      "displayName": "Predicted against actual slow crossings, by risk",
+      "queryLines": [
+        "WITH ranked AS (\n",
+        "  SELECT slow_probability, is_slow, ntile(10) OVER (ORDER BY slow_probability) AS risk_tenth\n",
+        "  FROM ml_crossing_predictions\n",
+        ")\n",
+        "SELECT risk_tenth, 'Predicted' AS series, round(100 * avg(slow_probability), 1) AS pct_slow\n",
+        "FROM ranked\n",
+        "GROUP BY risk_tenth\n",
+        "UNION ALL\n",
+        "SELECT risk_tenth, 'Actual', round(100 * avg(CAST(is_slow AS INT)), 1)\n",
+        "FROM ranked\n",
+        "GROUP BY risk_tenth"
+      ]
+    },
+    {
+      "name": "ml_features",
+      "displayName": "What the slow-crossing model relies on",
+      "queryLines": [
+        "SELECT name AS feature, round(value, 3) AS auc_drop\n",
+        "FROM ml_crossing_model_report\n",
+        "WHERE section = 'feature'"
+      ]
+    },
+    {
+      "name": "ml_routes",
+      "displayName": "Average error per route, usual time against model",
+      "queryLines": [
+        "SELECT\n",
+        "  route,\n",
+        "  count(*) AS crossings,\n",
+        "  round(avg(abs(duration_minutes - baseline_minutes)), 2) AS error_usual,\n",
+        "  round(avg(abs(duration_minutes - predicted_minutes)), 2) AS error_model\n",
+        "FROM ml_crossing_predictions\n",
+        "GROUP BY route\n",
+        "ORDER BY error_usual DESC"
+      ]
+    },
+    {
+      "name": "ml_ferries",
+      "displayName": "Ferries against the other ferries on the same legs at the same hours",
+      "queryLines": [
+        "WITH peers AS (\n",
+        "  SELECT from_terminal_name, to_terminal_name, departure_hour_pacific, avg(CAST(is_slow AS INT)) AS peer_rate\n",
+        "  FROM ml_crossing_predictions\n",
+        "  GROUP BY ALL\n",
+        ")\n",
+        "SELECT\n",
+        "  vessel_name,\n",
+        "  count(*) AS crossings,\n",
+        "  round(100 * avg(CAST(is_slow AS INT)), 1) AS pct_slow,\n",
+        "  round(100 * avg(peer_rate), 1) AS pct_slow_same_legs_and_hours,\n",
+        "  round(100 * (avg(CAST(is_slow AS INT)) - avg(peer_rate)), 1) AS points_over\n",
+        "FROM ml_crossing_predictions\n",
+        "JOIN peers USING (from_terminal_name, to_terminal_name, departure_hour_pacific)\n",
+        "GROUP BY vessel_name\n",
+        "HAVING count(*) >= 300\n",
+        "ORDER BY points_over DESC"
+      ]
+    },
+    {
       "name": "quality",
       "displayName": "Data quality per loaded day",
       "queryLines": [
@@ -2111,6 +2187,722 @@
             "y": 15,
             "width": 6,
             "height": 9
+          }
+        }
+      ]
+    },
+    {
+      "name": "predictions",
+      "displayName": "Predictions",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layout": [
+        {
+          "widget": {
+            "name": "ml_intro",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Can a crossing's time be predicted when the ferry leaves?\n",
+                "Two models, trained on January to September 2025 and tested on October to December, which they never saw: one predicts the crossing time, the other the chance of a slow crossing (5 minutes or more over the usual time of its leg). They know the leg, the ferry, the hour and weekday and the ferry's previous crossing that day, all known when it leaves, and the weather of the hour it leaves in. The usual time is the leg's median in the training months, so slow here can differ slightly from the Delays page, which uses the whole year. A model trained without the weather scores the same."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "ml_mae_usual",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ml_scores",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "sum(mae_baseline)",
+                      "expression": "SUM(`mae_baseline`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(mae_baseline)",
+                  "displayName": "Average error of the usual time (min)",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Average error of the usual time (min)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 3,
+            "width": 3,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "ml_mae_model",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ml_scores",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "sum(mae_model)",
+                      "expression": "SUM(`mae_model`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(mae_model)",
+                  "displayName": "Average error of the model (min)",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Average error of the model (min)"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 3,
+            "width": 3,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "ml_slow_all",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ml_scores",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "sum(pct_slow)",
+                      "expression": "SUM(`pct_slow`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(pct_slow)",
+                  "displayName": "Slow crossings, all (%)",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Slow crossings, all (%)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 3,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "ml_riskiest",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ml_scores",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "sum(pct_slow_riskiest)",
+                      "expression": "SUM(`pct_slow_riskiest`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(pct_slow_riskiest)",
+                  "displayName": "Slow crossings in the tenth the model rates riskiest (%)",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Slow crossings in the tenth the model rates riskiest (%)"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 5,
+            "width": 3,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "ml_calibration",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ml_calibration",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "risk_tenth",
+                      "expression": "`risk_tenth`"
+                    },
+                    {
+                      "name": "sum(pct_slow)",
+                      "expression": "SUM(`pct_slow`)"
+                    },
+                    {
+                      "name": "series",
+                      "expression": "`series`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "risk_tenth",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Tenth of crossings by predicted risk",
+                  "axis": {
+                    "title": "Tenth of crossings by predicted risk"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(pct_slow)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Slow crossings (%)",
+                  "axis": {
+                    "title": "Slow crossings (%)"
+                  }
+                },
+                "color": {
+                  "fieldName": "series",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Series"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Slow crossings (%) by predicted risk, from the safest tenth to the riskiest"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 7,
+            "width": 3,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "ml_features",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ml_features",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "sum(auc_drop)",
+                      "expression": "SUM(`auc_drop`)"
+                    },
+                    {
+                      "name": "feature",
+                      "expression": "`feature`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(auc_drop)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Drop in AUC",
+                  "axis": {
+                    "title": "Drop in AUC"
+                  }
+                },
+                "y": {
+                  "fieldName": "feature",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  },
+                  "displayName": "Feature",
+                  "axis": {
+                    "title": "Feature"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "What the risk model relies on (drop in AUC when shuffled)"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 7,
+            "width": 3,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "ml_routes",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ml_routes",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "name": "route",
+                      "expression": "`route`"
+                    },
+                    {
+                      "name": "crossings",
+                      "expression": "`crossings`"
+                    },
+                    {
+                      "name": "error_usual",
+                      "expression": "`error_usual`"
+                    },
+                    {
+                      "name": "error_model",
+                      "expression": "`error_model`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "route",
+                    "displayName": "Route",
+                    "title": "Route",
+                    "type": "string",
+                    "order": 100000,
+                    "visible": true,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "string"
+                  },
+                  {
+                    "fieldName": "crossings",
+                    "displayName": "Crossings",
+                    "title": "Crossings",
+                    "type": "integer",
+                    "order": 100001,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "error_usual",
+                    "displayName": "Usual time",
+                    "title": "Usual time",
+                    "type": "float",
+                    "order": 100002,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0.0"
+                  },
+                  {
+                    "fieldName": "error_model",
+                    "displayName": "Model",
+                    "title": "Model",
+                    "type": "float",
+                    "order": 100003,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0.0"
+                  }
+                ]
+              },
+              "allowHTMLByDefault": false,
+              "condensed": true,
+              "invisibleColumns": [],
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "withRowNumber": false,
+              "frame": {
+                "showTitle": true,
+                "title": "Average error per route (minutes): usual time against model"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 14,
+            "width": 3,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "ml_ferries",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ml_ferries",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "name": "vessel_name",
+                      "expression": "`vessel_name`"
+                    },
+                    {
+                      "name": "crossings",
+                      "expression": "`crossings`"
+                    },
+                    {
+                      "name": "pct_slow",
+                      "expression": "`pct_slow`"
+                    },
+                    {
+                      "name": "pct_slow_same_legs_and_hours",
+                      "expression": "`pct_slow_same_legs_and_hours`"
+                    },
+                    {
+                      "name": "points_over",
+                      "expression": "`points_over`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "vessel_name",
+                    "displayName": "Ferry",
+                    "title": "Ferry",
+                    "type": "string",
+                    "order": 100000,
+                    "visible": true,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "string"
+                  },
+                  {
+                    "fieldName": "crossings",
+                    "displayName": "Crossings",
+                    "title": "Crossings",
+                    "type": "integer",
+                    "order": 100001,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "pct_slow",
+                    "displayName": "Ferry",
+                    "title": "Ferry",
+                    "type": "float",
+                    "order": 100002,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0.0"
+                  },
+                  {
+                    "fieldName": "pct_slow_same_legs_and_hours",
+                    "displayName": "Same legs and hours",
+                    "title": "Same legs and hours",
+                    "type": "float",
+                    "order": 100003,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0.0"
+                  },
+                  {
+                    "fieldName": "points_over",
+                    "displayName": "Difference",
+                    "title": "Difference",
+                    "type": "float",
+                    "order": 100004,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0.0"
+                  }
+                ]
+              },
+              "allowHTMLByDefault": false,
+              "condensed": true,
+              "invisibleColumns": [],
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "withRowNumber": false,
+              "frame": {
+                "showTitle": true,
+                "title": "Slow crossings (%) per ferry, against other ferries on the same legs at the same hours"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 14,
+            "width": 3,
+            "height": 7
           }
         }
       ]

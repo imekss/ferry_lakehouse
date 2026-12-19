@@ -57,6 +57,7 @@ def test_a_crossing_gets_the_weather_of_the_hour_it_departed_in(spark, weather):
     )
     out = {r.route: r for r in crossing_weather(delays, w).collect()}
     assert (out[BAIN].wind_kn, out[BAIN].gust_kn, out[BAIN].precipitation_mm) == (20.0, 35.0, 1.0)
+    assert out[BAIN].wind_direction_deg == 180.0
     assert out[PT].gust_kn is None  # kept, with no weather
     assert len(out) == 2
     assert "_hour_end" not in crossing_weather(delays, w).columns

@@ -47,7 +47,9 @@ def weather_hourly(bronze: DataFrame) -> DataFrame:
 
 def crossing_weather(delays: DataFrame, weather: DataFrame) -> DataFrame:
     """Each crossing with the weather of its route in the hour it departed. No weather: NULLs."""
-    hourly = weather.select("route", F.col("hour_utc").alias("_hour_end"), "wind_kn", "gust_kn", "precipitation_mm")
+    hourly = weather.select(
+        "route", F.col("hour_utc").alias("_hour_end"), "wind_kn", "gust_kn", "wind_direction_deg", "precipitation_mm"
+    )
     return (
         delays.withColumn("_hour_end", F.date_trunc("HOUR", "departed_at") + F.expr("INTERVAL 1 HOUR"))
         .join(hourly, ["route", "_hour_end"], "left")

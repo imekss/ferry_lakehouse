@@ -1,0 +1,7 @@
+# Where the crossing_model job logs its runs: scores, feature importance and
+# both models, one run per training.
+
+resources:
+  experiments:
+    crossing_model_runs:
+      name: ${workspace.root_path}/crossing_model

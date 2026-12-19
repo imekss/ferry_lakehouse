@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
     inputs:
       refresh_prod:
-        description: After deploying, run the prod pipeline (main only)
+        description: After deploying, run the prod pipeline and train the crossing models (main only)
         type: boolean
         default: false
 
@@ -119,3 +119,7 @@ jobs:
       - name: Run the prod pipeline
         if: inputs.refresh_prod
         run: databricks bundle run ferry_lakehouse_etl -t prod
+
+      - name: Train the crossing models on the new gold
+        if: inputs.refresh_prod
+        run: databricks bundle run crossing_model -t prod
