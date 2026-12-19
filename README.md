@@ -81,16 +81,16 @@ From the 364 complete service days of 2025 (1 January to 30 December):
   and a slow crossing can be seen coming.** Trained on January to September
   and tested on October to December, a model cuts the average error from
   1.67 to 1.50 minutes. The tenth of crossings it rates riskiest were slow
-  26% of the time, against 5% overall, and its risks match what happened.
-  The gain is largest in the San Juan Islands (2.95 to 2.35 minutes) and
-  nil on Bremerton.
-- **What gives a slow crossing away is the leg and the boat, not the
-  weather.** After the leg, the ferry matters most: against the usual time
-  of the legs it sails, Tillikum, the oldest boat in the fleet, was slow on
-  25% of its crossings in October to December; most ferries on 2 to 5%.
-  Then come the hour and how the ferry's previous crossing went. The weather
-  adds almost nothing to the model: storms are too rare to matter on
-  average.
+  26% of the time, against 5% overall. Its risks are about right on average
+  (5.3% predicted, 4.9% slow). The gain is largest in the San Juan Islands
+  (2.95 to 2.35 minutes) and nil on Bremerton.
+- **What gives a slow crossing away is where and when, not the weather.**
+  The model leans most on the leg, then on which ferry sails it, how the
+  ferry's previous crossing went, and the hour. Trained again without the
+  weather, it scores the same (1.50 minutes, AUC 0.81): storms are too rare
+  to matter on average. Some ferries are slower than others on the same legs
+  at the same hours, but not by much: Sealth was slow on 8.5% of its
+  crossings against 4.8% for the others, Tillikum on 25% against 21%.
 - **The busiest days were late-summer Fridays**: 8 August, 29 August and
   19 September, with 476 sailings each. Friday is the busiest day of the
   week and Saturday the quietest, but the gap is small (433 against 407).
@@ -156,12 +156,14 @@ gold --> model job (scikit-learn, MLflow) --> predictions in gold --> dashboard
    The `crossing_model` job reads `gold_crossing_weather` into pandas
    (150,000 rows), trains two gradient-boosted tree models with scikit-learn
    on the months before 1 October, and predicts the months after: the
-   crossing time, and the chance of a slow crossing. Each crossing has what is
-   known when it leaves: the leg, the ferry, the hour, the weekday, the
-   weather, and the ferry's previous crossing that day. The usual time it is
-   compared with is the leg's median in the training months only. Each run
-   is logged to an MLflow experiment with its scores and both models. The
-   code is in `src/ferry_lakehouse/ml/`.
+   crossing time, and the chance of a slow crossing. Each crossing has the
+   leg, the ferry, the hour, the weekday and the ferry's previous crossing
+   that day, all known when it leaves, and the weather of the hour it leaves
+   in. The usual time it is compared with is the leg's median in the
+   training months only. The job also trains the models once more without
+   the weather, and weighs each group of features by how much the scores
+   drop when it is shuffled. Each run is logged to an MLflow experiment with
+   its scores and both models. The code is in `src/ferry_lakehouse/ml/`.
 
 Silver and gold are one Lakeflow declarative pipeline, `ferry_lakehouse_etl`,
 written in PySpark. Every rule is a plain function in
@@ -449,8 +451,18 @@ Without it, validation fails with "run_as section must specify exactly one ident
   reporting also has fewer sailings. The data quality page shows those days.
 - **The models are judged on one autumn.** They are trained on January to
   September 2025 and tested on October to December once; another year, or
-  another split, would give somewhat different scores. A ferry or leg never
-  seen in training gets a prediction without its own effect.
+  another split, would give somewhat different scores. A ferry never seen in
+  training gets a prediction without its own effect; a leg never sailed in
+  training gets none. Slow is measured against the training months' usual
+  time, so the share of slow crossings differs slightly from the Delays
+  page, which uses the whole year.
+- **The weather is the archive's, not a forecast.** A crossing gets the
+  weather of the hour it leaves in, as it happened. A live model would use a
+  forecast an hour ahead, which is close but not the same.
+- **Which ferry and which leg are tangled.** Boats keep to their routes, so
+  how much of a slow crossing is the boat and how much the leg cannot be
+  fully separated; the ferry table compares each boat only with others on
+  the same legs at the same hours.
 - **A published dashboard can show earlier figures.** Databricks caches the
   query results; the refresh button reloads them.
 

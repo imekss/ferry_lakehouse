@@ -218,7 +218,7 @@
       "queryLines": [
         "SELECT name AS feature, round(value, 3) AS auc_drop\n",
         "FROM ml_crossing_model_report\n",
-        "WHERE section = 'feature' AND value > 0"
+        "WHERE section = 'feature'"
       ]
     },
     {
@@ -237,17 +237,24 @@
     },
     {
       "name": "ml_ferries",
-      "displayName": "Ferries against the usual time of the legs they sail",
+      "displayName": "Ferries against the other ferries on the same legs at the same hours",
       "queryLines": [
+        "WITH peers AS (\n",
+        "  SELECT from_terminal_name, to_terminal_name, departure_hour_pacific, avg(CAST(is_slow AS INT)) AS peer_rate\n",
+        "  FROM ml_crossing_predictions\n",
+        "  GROUP BY ALL\n",
+        ")\n",
         "SELECT\n",
         "  vessel_name,\n",
         "  count(*) AS crossings,\n",
-        "  round(avg(duration_minutes - baseline_minutes), 2) AS avg_minutes_over,\n",
-        "  round(100 * avg(CAST(is_slow AS INT)), 1) AS pct_slow\n",
+        "  round(100 * avg(CAST(is_slow AS INT)), 1) AS pct_slow,\n",
+        "  round(100 * avg(peer_rate), 1) AS pct_slow_same_legs_and_hours,\n",
+        "  round(100 * (avg(CAST(is_slow AS INT)) - avg(peer_rate)), 1) AS points_over\n",
         "FROM ml_crossing_predictions\n",
+        "JOIN peers USING (from_terminal_name, to_terminal_name, departure_hour_pacific)\n",
         "GROUP BY vessel_name\n",
         "HAVING count(*) >= 300\n",
-        "ORDER BY avg_minutes_over DESC"
+        "ORDER BY points_over DESC"
       ]
     },
     {
@@ -2195,7 +2202,7 @@
             "multilineTextboxSpec": {
               "lines": [
                 "## Can a crossing's time be predicted when the ferry leaves?\n",
-                "Two models, trained on January to September 2025 and tested on October to December, which they never saw: one predicts the crossing time, the other the chance of a slow crossing (5 minutes or more over the usual time of its leg). They know what is known at departure: the leg, the ferry, the hour and weekday, the weather, and the ferry's previous crossing that day. The usual time is the leg's median in the training months."
+                "Two models, trained on January to September 2025 and tested on October to December, which they never saw: one predicts the crossing time, the other the chance of a slow crossing (5 minutes or more over the usual time of its leg). They know the leg, the ferry, the hour and weekday and the ferry's previous crossing that day, all known when it leaves, and the weather of the hour it leaves in. The usual time is the leg's median in the training months, so slow here can differ slightly from the Delays page, which uses the whole year. A model trained without the weather scores the same."
               ]
             }
           },
@@ -2203,7 +2210,7 @@
             "x": 0,
             "y": 0,
             "width": 6,
-            "height": 2
+            "height": 3
           }
         },
         {
@@ -2249,9 +2256,9 @@
           },
           "position": {
             "x": 0,
-            "y": 2,
-            "width": 2,
-            "height": 3
+            "y": 3,
+            "width": 3,
+            "height": 2
           }
         },
         {
@@ -2296,10 +2303,58 @@
             }
           },
           "position": {
-            "x": 2,
-            "y": 2,
-            "width": 2,
-            "height": 3
+            "x": 3,
+            "y": 3,
+            "width": 3,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "ml_slow_all",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ml_scores",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "sum(pct_slow)",
+                      "expression": "SUM(`pct_slow`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(pct_slow)",
+                  "displayName": "Slow crossings, all (%)",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Slow crossings, all (%)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 3,
+            "height": 2
           }
         },
         {
@@ -2326,7 +2381,7 @@
               "encodings": {
                 "value": {
                   "fieldName": "sum(pct_slow_riskiest)",
-                  "displayName": "Slow crossings in the riskiest tenth (%)",
+                  "displayName": "Slow crossings in the tenth the model rates riskiest (%)",
                   "format": {
                     "type": "number-plain",
                     "abbreviation": "compact",
@@ -2339,15 +2394,15 @@
               },
               "frame": {
                 "showTitle": true,
-                "title": "Slow crossings in the riskiest tenth (%)"
+                "title": "Slow crossings in the tenth the model rates riskiest (%)"
               }
             }
           },
           "position": {
-            "x": 4,
-            "y": 2,
-            "width": 2,
-            "height": 3
+            "x": 3,
+            "y": 5,
+            "width": 3,
+            "height": 2
           }
         },
         {
@@ -2416,7 +2471,7 @@
           },
           "position": {
             "x": 0,
-            "y": 5,
+            "y": 7,
             "width": 3,
             "height": 7
           }
@@ -2473,13 +2528,13 @@
               },
               "frame": {
                 "showTitle": true,
-                "title": "What the risk model relies on (drop in AUC without it)"
+                "title": "What the risk model relies on (drop in AUC when shuffled)"
               }
             }
           },
           "position": {
             "x": 3,
-            "y": 5,
+            "y": 7,
             "width": 3,
             "height": 7
           }
@@ -2646,7 +2701,7 @@
           },
           "position": {
             "x": 0,
-            "y": 12,
+            "y": 14,
             "width": 3,
             "height": 7
           }
@@ -2670,12 +2725,16 @@
                       "expression": "`crossings`"
                     },
                     {
-                      "name": "avg_minutes_over",
-                      "expression": "`avg_minutes_over`"
-                    },
-                    {
                       "name": "pct_slow",
                       "expression": "`pct_slow`"
+                    },
+                    {
+                      "name": "pct_slow_same_legs_and_hours",
+                      "expression": "`pct_slow_same_legs_and_hours`"
+                    },
+                    {
+                      "name": "points_over",
+                      "expression": "`points_over`"
                     }
                   ]
                 }
@@ -2742,9 +2801,9 @@
                     "numberFormat": "0,0"
                   },
                   {
-                    "fieldName": "avg_minutes_over",
-                    "displayName": "Minutes over",
-                    "title": "Minutes over",
+                    "fieldName": "pct_slow",
+                    "displayName": "Ferry",
+                    "title": "Ferry",
                     "type": "float",
                     "order": 100002,
                     "visible": true,
@@ -2770,11 +2829,39 @@
                     "numberFormat": "0,0.0"
                   },
                   {
-                    "fieldName": "pct_slow",
-                    "displayName": "Slow (%)",
-                    "title": "Slow (%)",
+                    "fieldName": "pct_slow_same_legs_and_hours",
+                    "displayName": "Same legs and hours",
+                    "title": "Same legs and hours",
                     "type": "float",
                     "order": 100003,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0.0"
+                  },
+                  {
+                    "fieldName": "points_over",
+                    "displayName": "Difference",
+                    "title": "Difference",
+                    "type": "float",
+                    "order": 100004,
                     "visible": true,
                     "alignContent": "right",
                     "allowHTML": false,
@@ -2807,13 +2894,13 @@
               "withRowNumber": false,
               "frame": {
                 "showTitle": true,
-                "title": "Ferries: minutes over the usual time of the legs they sail, October to December"
+                "title": "Slow crossings (%) per ferry, against other ferries on the same legs at the same hours"
               }
             }
           },
           "position": {
             "x": 3,
-            "y": 12,
+            "y": 14,
             "width": 3,
             "height": 7
           }

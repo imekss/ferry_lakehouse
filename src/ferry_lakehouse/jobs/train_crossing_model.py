@@ -8,8 +8,8 @@ after, and writes:
 
 - ``ml_crossing_predictions``: each test crossing with its usual time, the
   predicted time and the chance it is slow.
-- ``ml_crossing_model_report``: the scores against the usual time, and what
-  each feature is worth.
+- ``ml_crossing_model_report``: the scores against the usual time, the same
+  scores without the weather, and what each group of features is worth.
 
 Both are replaced on every run. The run, its scores and both models are also
 logged to an MLflow experiment when ``--experiment-id`` is given.
@@ -21,10 +21,12 @@ it to Spark and MLflow.
 from __future__ import annotations
 
 import argparse
+import re
 from datetime import date
 
 import pandas as pd
-from pyspark.sql import SparkSession
+from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql import functions as F
 
 from ferry_lakehouse.config.settings import Tables
 from ferry_lakehouse.ml import crossing_model as cm
@@ -57,10 +59,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def report_rows(scores: dict[str, float], worth: dict[str, float]) -> pd.DataFrame:
-    """One row per score and per feature: (section, name, value)."""
+    """One row per score and per group of features: (section, name, value)."""
     rows = [("score", name, float(value)) for name, value in scores.items()]
-    rows += [("feature", cm.FEATURE_LABELS[name], float(value)) for name, value in worth.items()]
+    rows += [("feature", name, float(value)) for name, value in worth.items()]
     return pd.DataFrame(rows, columns=["section", "name", "value"])
+
+
+def metric_name(prefix: str, label: str) -> str:
+    """An MLflow metric name from a readable label: letters, digits and underscores only."""
+    return f"{prefix}_" + re.sub(r"[^a-z0-9]+", "_", label.lower()).strip("_")
+
+
+def predictions_frame(spark: SparkSession, predicted: pd.DataFrame) -> DataFrame:
+    """The predictions as Spark rows, with the same types as the gold tables (pandas turns dates into timestamps)."""
+    return spark.createDataFrame(predicted[PREDICTION_COLUMNS]).withColumns(
+        {
+            "service_date": F.to_date("service_date"),
+            "departure_hour_pacific": F.col("departure_hour_pacific").cast("int"),
+        }
+    )
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -76,18 +93,17 @@ def main(argv: list[str] | None = None) -> None:
 
     models = cm.fit(train)
     predicted = cm.predict(models, test)
-    scores = cm.evaluate(predicted)
+    scores = cm.evaluate(predicted) | cm.without_weather(train, test)
     worth = cm.importance(models, test)
 
-    if args.experiment_id:
-        _log_to_mlflow(args, models, scores, worth, len(train))
-
-    spark.createDataFrame(predicted[PREDICTION_COLUMNS]).write.mode("overwrite").option(
-        "overwriteSchema", "true"
-    ).saveAsTable(tables.gold(PREDICTIONS_TABLE))
+    predictions_frame(spark, predicted).write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(
+        tables.gold(PREDICTIONS_TABLE)
+    )
     spark.createDataFrame(report_rows(scores, worth)).write.mode("overwrite").option(
         "overwriteSchema", "true"
     ).saveAsTable(tables.gold(REPORT_TABLE))
+    if args.experiment_id:
+        _log_to_mlflow(args, models, scores, worth, len(train))
 
     print(f"trained on {len(train)} crossings, tested on {len(test)} from {args.test_from}")
     for name, value in scores.items():
@@ -101,7 +117,7 @@ def _log_to_mlflow(args, models, scores, worth, train_rows) -> None:
     with mlflow.start_run(experiment_id=args.experiment_id):
         mlflow.log_params({"test_from": args.test_from.isoformat(), "train_rows": train_rows, "features": cm.FEATURES})
         mlflow.log_metrics(scores)
-        mlflow.log_metrics({f"importance_{name}": value for name, value in worth.items()})
+        mlflow.log_metrics({metric_name("importance", name): value for name, value in worth.items()})
         mlflow.sklearn.log_model(models.minutes, "minutes_model")
         mlflow.sklearn.log_model(models.slow, "slow_model")
 

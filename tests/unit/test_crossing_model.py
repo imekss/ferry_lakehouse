@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from ferry_lakehouse.jobs.train_crossing_model import parse_args, report_rows
+from ferry_lakehouse.jobs.train_crossing_model import metric_name, parse_args, predictions_frame, report_rows
 from ferry_lakehouse.ml import crossing_model as cm
 
 TEST_FROM = date(2025, 10, 1)
@@ -100,8 +100,22 @@ def test_the_models_find_the_slow_ferry_and_beat_the_usual_time(synthetic):
     assert scores["mae_model"] < scores["mae_baseline"] / 2
     assert scores["auc"] > 0.95
     assert scores["slow_rate_riskiest_tenth"] > scores["slow_rate"]
+    assert 0.0 < scores["brier"] < scores["slow_rate"]
     worth = cm.importance(models, test)
-    assert max(worth, key=worth.get) in {"vessel_name", "departure_hour_pacific"}  # both identify Hiyu here
+    assert set(worth) == set(cm.FEATURE_GROUPS)
+    assert max(worth, key=worth.get) in {"Ferry", "Hour of departure"}  # both identify Hiyu here
+    assert abs(worth["Weather"]) < 0.02  # the weather is the same every day here
+
+
+def test_without_weather_trains_again_on_the_other_features(synthetic):
+    _, train, test = synthetic
+    scores = cm.without_weather(train, test)
+    assert set(scores) == {
+        "mae_model_without_weather",
+        "auc_without_weather",
+        "slow_rate_riskiest_tenth_without_weather",
+    }
+    assert scores["auc_without_weather"] > 0.95  # the ferry is still there to find
 
 
 def test_an_unknown_ferry_still_gets_a_prediction(synthetic):
@@ -112,9 +126,22 @@ def test_an_unknown_ferry_still_gets_a_prediction(synthetic):
     assert 0.0 <= out["slow_probability"].iloc[0] <= 1.0
 
 
-def test_the_report_has_scores_and_readable_feature_names():
-    rows = report_rows({"auc": 0.8}, {"vessel_name": 0.05})
+def test_the_report_has_scores_and_feature_groups():
+    rows = report_rows({"auc": 0.8}, {"Ferry": 0.05})
     assert rows.values.tolist() == [["score", "auc", 0.8], ["feature", "Ferry", 0.05]]
+
+
+def test_metric_names_are_safe_for_mlflow():
+    assert metric_name("importance", "The ferry's previous crossing") == "importance_the_ferry_s_previous_crossing"
+
+
+def test_predictions_keep_the_gold_types(spark, synthetic):
+    """pandas turns the service date into a timestamp; the table must hold a DATE like the gold tables."""
+    models, _, test = synthetic
+    out = predictions_frame(spark, cm.predict(models, test.head(3)))
+    types = dict(out.dtypes)
+    assert (types["service_date"], types["departure_hour_pacific"], types["is_slow"]) == ("date", "int", "boolean")
+    assert out.collect()[0].service_date == test["service_date"].iloc[0].date()
 
 
 def test_the_job_needs_a_test_date():

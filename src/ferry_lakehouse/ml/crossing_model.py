@@ -2,8 +2,10 @@
 Predict how long a crossing will take, and how likely it is to be slow, at the
 moment it leaves.
 
-What is known when a ferry leaves: the leg, the ferry, the hour and weekday,
-the weather of that hour, and how its previous crossing that day went. Two
+The features: the leg, the ferry, the hour and weekday, and how the ferry's
+previous crossing that day went, all known when it leaves; and the weather of
+the hour it leaves in, from the archive (live, that would be a forecast an
+hour ahead). Two
 gradient-boosted tree models use them: one predicts the minutes over the
 leg's usual time, the other the chance of a slow crossing (5 minutes or more
 over).
@@ -25,37 +27,25 @@ from datetime import date
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
-from sklearn.inspection import permutation_importance
-from sklearn.metrics import average_precision_score, mean_absolute_error, roc_auc_score
+from sklearn.metrics import average_precision_score, brier_score_loss, mean_absolute_error, roc_auc_score
 
 SLOW_CROSSING_MINUTES = 5.0  # as in transforms.marts: 5 minutes or more over the usual time
 
 CATEGORICAL = ["leg", "vessel_name"]
-FEATURES = [
-    "leg",
-    "vessel_name",
-    "departure_hour_pacific",
-    "weekday",
-    "wind_kn",
-    "gust_kn",
-    "precipitation_mm",
-    "wind_from_north_kn",
-    "wind_from_east_kn",
-    "previous_minutes_over",
-]
+WEATHER = ["wind_kn", "gust_kn", "precipitation_mm", "wind_from_north_kn", "wind_from_east_kn"]
+FEATURES = ["leg", "vessel_name", "departure_hour_pacific", "weekday", *WEATHER, "previous_minutes_over"]
 
-# Readable names for the report.
-FEATURE_LABELS = {
-    "leg": "Leg",
-    "vessel_name": "Ferry",
-    "departure_hour_pacific": "Hour of departure",
-    "weekday": "Day of the week",
-    "wind_kn": "Wind",
-    "gust_kn": "Gusts",
-    "precipitation_mm": "Rain",
-    "wind_from_north_kn": "Wind from the north",
-    "wind_from_east_kn": "Wind from the east",
-    "previous_minutes_over": "The ferry's previous crossing",
+# What the report weighs, with readable names. The weather columns overlap
+# (gusts follow the wind; the north and east parts are the wind again), so
+# they are weighed together: shuffled one at a time, each would look useless
+# while the others stand in for it.
+FEATURE_GROUPS = {
+    "Leg": ["leg"],
+    "Ferry": ["vessel_name"],
+    "Hour of departure": ["departure_hour_pacific"],
+    "Day of the week": ["weekday"],
+    "Weather": WEATHER,
+    "The ferry's previous crossing": ["previous_minutes_over"],
 }
 
 
@@ -98,17 +88,19 @@ class CrossingModels:
     minutes: HistGradientBoostingRegressor
     slow: HistGradientBoostingClassifier
     categories: dict[str, pd.Index]
+    columns: list[str]
 
     def features(self, df: pd.DataFrame) -> pd.DataFrame:
         """The feature matrix, with categories fixed to those seen in training (others become missing)."""
-        x = df[FEATURES].copy()
+        x = df[self.columns].copy()
         for column in CATEGORICAL:
-            x[column] = pd.Categorical(x[column], categories=self.categories[column])
+            if column in x:
+                x[column] = pd.Categorical(x[column], categories=self.categories[column])
         return x
 
 
-def fit(train: pd.DataFrame, seed: int = 0) -> CrossingModels:
-    """Train both models on the training months."""
+def fit(train: pd.DataFrame, seed: int = 0, columns: list[str] | None = None) -> CrossingModels:
+    """Train both models on the training months, on ``columns`` (all the features by default)."""
     categories = {c: pd.Index(sorted(train[c].dropna().unique())) for c in CATEGORICAL}
     models = CrossingModels(
         minutes=HistGradientBoostingRegressor(
@@ -122,6 +114,7 @@ def fit(train: pd.DataFrame, seed: int = 0) -> CrossingModels:
             max_iter=300, learning_rate=0.05, categorical_features="from_dtype", random_state=seed
         ),
         categories=categories,
+        columns=list(columns or FEATURES),
     )
     x = models.features(train)
     models.minutes.fit(x, train["minutes_over"])
@@ -148,6 +141,9 @@ def evaluate(predicted: pd.DataFrame) -> dict[str, float]:
       is not (0.5 is guessing, 1 is perfect).
     - ``slow_rate`` / ``slow_rate_riskiest_tenth``: the share of slow
       crossings overall, and among the tenth the model found riskiest.
+    - ``mean_predicted_risk`` and ``brier``: whether the risks are right on
+      average, not only in order (``brier`` is the mean squared error of the
+      risk; lower is better).
     """
     riskiest = predicted.nlargest(max(1, len(predicted) // 10), "slow_probability")
     return {
@@ -158,15 +154,39 @@ def evaluate(predicted: pd.DataFrame) -> dict[str, float]:
         "average_precision": average_precision_score(predicted["is_slow"], predicted["slow_probability"]),
         "slow_rate": float(predicted["is_slow"].mean()),
         "slow_rate_riskiest_tenth": float(riskiest["is_slow"].mean()),
+        "mean_predicted_risk": float(predicted["slow_probability"].mean()),
+        "brier": brier_score_loss(predicted["is_slow"], predicted["slow_probability"]),
     }
 
 
-def importance(models: CrossingModels, test: pd.DataFrame, seed: int = 0) -> dict[str, float]:
+def importance(models: CrossingModels, test: pd.DataFrame, seed: int = 0, repeats: int = 3) -> dict[str, float]:
     """
-    What each feature is worth to the slow-crossing model on the test months:
-    how much the AUC drops when that feature is shuffled.
+    What each group of features is worth to the slow-crossing model on the
+    test months: how much the AUC drops when the group's columns are shuffled
+    together, averaged over ``repeats`` shuffles.
     """
-    result = permutation_importance(
-        models.slow, models.features(test), test["is_slow"], scoring="roc_auc", n_repeats=3, random_state=seed
-    )
-    return dict(zip(FEATURES, result.importances_mean.round(4).tolist(), strict=True))
+    rng = np.random.default_rng(seed)
+    x = models.features(test)
+    y = test["is_slow"].to_numpy()
+    full = roc_auc_score(y, models.slow.predict_proba(x)[:, 1])
+    worth = {}
+    for label, columns in FEATURE_GROUPS.items():
+        drops = []
+        for _ in range(repeats):
+            shuffled = x.copy()
+            order = rng.permutation(len(x))
+            for column in columns:
+                shuffled[column] = x[column].iloc[order].to_numpy()
+            drops.append(full - roc_auc_score(y, models.slow.predict_proba(shuffled)[:, 1]))
+        worth[label] = round(float(np.mean(drops)), 4)
+    return worth
+
+
+def without_weather(train: pd.DataFrame, test: pd.DataFrame, seed: int = 0) -> dict[str, float]:
+    """
+    The scores of the same models trained without the weather: the plainest
+    test of what the weather adds.
+    """
+    columns = [c for c in FEATURES if c not in WEATHER]
+    scores = evaluate(predict(fit(train, seed, columns), test))
+    return {f"{name}_without_weather": scores[name] for name in ("mae_model", "auc", "slow_rate_riskiest_tenth")}

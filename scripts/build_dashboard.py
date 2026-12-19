@@ -239,7 +239,7 @@ GROUP BY risk_tenth
         """
 SELECT name AS feature, round(value, 3) AS auc_drop
 FROM ml_crossing_model_report
-WHERE section = 'feature' AND value > 0
+WHERE section = 'feature'
 """,
     ),
     (
@@ -258,17 +258,24 @@ ORDER BY error_usual DESC
     ),
     (
         "ml_ferries",
-        "Ferries against the usual time of the legs they sail",
+        "Ferries against the other ferries on the same legs at the same hours",
         """
+WITH peers AS (
+  SELECT from_terminal_name, to_terminal_name, departure_hour_pacific, avg(CAST(is_slow AS INT)) AS peer_rate
+  FROM ml_crossing_predictions
+  GROUP BY ALL
+)
 SELECT
   vessel_name,
   count(*) AS crossings,
-  round(avg(duration_minutes - baseline_minutes), 2) AS avg_minutes_over,
-  round(100 * avg(CAST(is_slow AS INT)), 1) AS pct_slow
+  round(100 * avg(CAST(is_slow AS INT)), 1) AS pct_slow,
+  round(100 * avg(peer_rate), 1) AS pct_slow_same_legs_and_hours,
+  round(100 * (avg(CAST(is_slow AS INT)) - avg(peer_rate)), 1) AS points_over
 FROM ml_crossing_predictions
+JOIN peers USING (from_terminal_name, to_terminal_name, departure_hour_pacific)
 GROUP BY vessel_name
 HAVING count(*) >= 300
-ORDER BY avg_minutes_over DESC
+ORDER BY points_over DESC
 """,
     ),
     (
@@ -703,23 +710,27 @@ predictions_page = [
             "## Can a crossing's time be predicted when the ferry leaves?",
             "Two models, trained on January to September 2025 and tested on October to December, which they never "
             "saw: one predicts the crossing time, the other the chance of a slow crossing (5 minutes or more over the "
-            "usual time of its leg). They know what is known at departure: the leg, the ferry, the hour and weekday, "
-            "the weather, and the ferry's previous crossing that day. The usual time is the leg's median in the "
-            "training months.",
+            "usual time of its leg). They know the leg, the ferry, the hour and weekday and the ferry's previous "
+            "crossing that day, all known when it leaves, and the weather of the hour it leaves in. The usual time is "
+            "the leg's median in the training months, so slow here can differ slightly from the Delays page, which "
+            "uses the whole year. A model trained without the weather scores the same.",
         ),
         0,
         0,
         6,
-        2,
-    ),
-    at(counter("ml_mae_usual", "Average error of the usual time (min)", "mae_baseline", "ml_scores"), 0, 2, 2, 3),
-    at(counter("ml_mae_model", "Average error of the model (min)", "mae_model", "ml_scores"), 2, 2, 2, 3),
-    at(
-        counter("ml_riskiest", "Slow crossings in the riskiest tenth (%)", "pct_slow_riskiest", "ml_scores"),
-        4,
-        2,
-        2,
         3,
+    ),
+    at(counter("ml_mae_usual", "Average error of the usual time (min)", "mae_baseline", "ml_scores"), 0, 3, 3, 2),
+    at(counter("ml_mae_model", "Average error of the model (min)", "mae_model", "ml_scores"), 3, 3, 3, 2),
+    at(counter("ml_slow_all", "Slow crossings, all (%)", "pct_slow", "ml_scores"), 0, 5, 3, 2),
+    at(
+        counter(
+            "ml_riskiest", "Slow crossings in the tenth the model rates riskiest (%)", "pct_slow_riskiest", "ml_scores"
+        ),
+        3,
+        5,
+        3,
+        2,
     ),
     at(
         chart(
@@ -732,14 +743,14 @@ predictions_page = [
             ("series", "`series`", "categorical", "Series"),
         ),
         0,
-        5,
+        7,
         3,
         7,
     ),
     at(
         chart(
             "ml_features",
-            "What the risk model relies on (drop in AUC without it)",
+            "What the risk model relies on (drop in AUC when shuffled)",
             "ml_features",
             "bar",
             ("sum(auc_drop)", "SUM(`auc_drop`)", "quantitative", "Drop in AUC"),
@@ -747,7 +758,7 @@ predictions_page = [
             sort_by="x-reversed",
         ),
         3,
-        5,
+        7,
         3,
         7,
     ),
@@ -764,24 +775,25 @@ predictions_page = [
             ],
         ),
         0,
-        12,
+        14,
         3,
         7,
     ),
     at(
         table(
             "ml_ferries",
-            "Ferries: minutes over the usual time of the legs they sail, October to December",
+            "Slow crossings (%) per ferry, against other ferries on the same legs at the same hours",
             "ml_ferries",
             [
                 ("vessel_name", "Ferry", "string"),
                 ("crossings", "Crossings", "integer"),
-                ("avg_minutes_over", "Minutes over", "float"),
-                ("pct_slow", "Slow (%)", "float"),
+                ("pct_slow", "Ferry", "float"),
+                ("pct_slow_same_legs_and_hours", "Same legs and hours", "float"),
+                ("points_over", "Difference", "float"),
             ],
         ),
         3,
-        12,
+        14,
         3,
         7,
     ),
