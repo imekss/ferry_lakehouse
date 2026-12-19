@@ -1,6 +1,6 @@
 """
-Gold daily tables, the ones a dashboard reads: per route, per vessel, and
-data quality.
+Gold tables a dashboard reads: per route and day, per vessel and day, data
+quality, and crossing delays.
 
 ``route_daily`` and ``vessel_daily`` are by WSF service date and keep
 **complete service days only**. A service day runs from 3 a.m. Pacific to
@@ -8,6 +8,8 @@ data quality.
 day. Service date d is complete when UTC days d and d + 1 are both loaded.
 Otherwise the first and last loaded days, or a day missing from bronze, would
 give half days that look like a drop in traffic.
+
+``crossing_delays`` compares each crossing with the usual time of its leg.
 
 ``data_quality_daily`` is by UTC day (``ais_date``), the unit bronze is
 loaded in, and reads bronze itself.
@@ -19,6 +21,11 @@ from pyspark.sql import DataFrame
 from pyspark.sql import functions as F
 
 from ferry_lakehouse.transforms.trips import pacific_time, service_date
+
+# A crossing this many minutes over the usual time of its leg counts as slow.
+# Outside the San Juan Islands, 9 in 10 crossings are within 5 minutes of the
+# usual time on 14 of the 16 legs (2025); among the islands, on half the legs.
+SLOW_CROSSING_MINUTES = 5.0
 
 
 def complete_service_days(loaded_days: DataFrame) -> DataFrame:
@@ -46,6 +53,40 @@ def route_daily(trips: DataFrame, loaded_days: DataFrame) -> DataFrame:
             F.round(F.expr("percentile(duration_minutes, 0.9)"), 1).alias("p90_duration_minutes"),
             F.min(pacific_time("departed_at")).alias("first_departure_pacific"),
             F.max(pacific_time("departed_at")).alias("last_departure_pacific"),
+        )
+    )
+
+
+def crossing_delays(trips: DataFrame, loaded_days: DataFrame, slow_after_minutes: float) -> DataFrame:
+    """
+    One row per crossing on a route, on a complete service day, with how much
+    longer it took than usual.
+
+    The usual time is the median crossing time of the leg, one direction
+    between two terminals, over every routed crossing in ``trips``. The
+    timetable is not in the data, so this measures time lost at sea (weather,
+    traffic, waiting to dock), not a late departure.
+    """
+    leg = ["from_terminal_id", "to_terminal_id"]
+    routed = trips.where(F.col("route").isNotNull())
+    usual = routed.groupBy(*leg).agg(F.expr("percentile(duration_minutes, 0.5)").alias("usual_minutes"))
+    over = F.round(F.col("duration_minutes") - F.col("usual_minutes"), 1)
+    return (
+        routed.join(F.broadcast(usual), leg)
+        .join(complete_service_days(loaded_days), "service_date")
+        .select(
+            "service_date",
+            "route",
+            "from_terminal_name",
+            "to_terminal_name",
+            "mmsi",
+            "vessel_name",
+            "departed_at",
+            F.hour(pacific_time("departed_at")).alias("departure_hour_pacific"),
+            "duration_minutes",
+            F.round("usual_minutes", 1).alias("usual_minutes"),
+            over.alias("minutes_over_usual"),
+            (over >= slow_after_minutes).alias("is_slow"),
         )
     )
 

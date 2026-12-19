@@ -4,7 +4,13 @@ from datetime import date, datetime
 
 import pytest
 
-from ferry_lakehouse.transforms.marts import complete_service_days, data_quality_daily, route_daily, vessel_daily
+from ferry_lakehouse.transforms.marts import (
+    complete_service_days,
+    crossing_delays,
+    data_quality_daily,
+    route_daily,
+    vessel_daily,
+)
 
 JAN = {d: date(2025, 1, d) for d in range(1, 8)}
 KALEETAN, YAKIMA = 366772990, 366772750
@@ -134,3 +140,58 @@ def test_data_quality_daily(spark):
     assert jan1.fleet_rows_kept_pct == 66.67
     jan2 = out[JAN[2]]
     assert (jan2.bronze_rows, jan2.fleet_bronze_rows, jan2.wsf_positions, jan2.fleet_rows_kept_pct) == (1, 0, 0, None)
+
+
+class TestCrossingDelays:
+    SEA, BAIN = 7, 3
+
+    @pytest.fixture
+    def legs(self, spark):
+        """Gold trips from (from_terminal_id, to_terminal_id, departed_at UTC, duration_minutes, service_date)."""
+
+        def _make(*rows, route=SEA_BAIN):
+            names = {self.SEA: "Seattle", self.BAIN: "Bainbridge Island"}
+            data = [(KALEETAN, "Kaleetan", route, f, names[f], t, names[t], dep, d, sd) for f, t, dep, d, sd in rows]
+            schema = (
+                "mmsi bigint, vessel_name string, route string, from_terminal_id int, from_terminal_name string, "
+                "to_terminal_id int, to_terminal_name string, departed_at timestamp, duration_minutes double, "
+                "service_date date"
+            )
+            return spark.createDataFrame(data, schema)
+
+        return _make
+
+    def test_compares_each_crossing_with_the_median_of_its_leg(self, legs, loaded):
+        out = crossing_delays(
+            legs(
+                (self.SEA, self.BAIN, datetime(2025, 1, 2, 14, 0), 30.0, JAN[2]),  # 06:00 Pacific
+                (self.SEA, self.BAIN, datetime(2025, 1, 2, 16, 0), 31.0, JAN[2]),
+                (self.SEA, self.BAIN, datetime(2025, 1, 2, 18, 0), 38.0, JAN[2]),
+            ),
+            loaded(JAN[2], JAN[3]),
+            slow_after_minutes=5.0,
+        ).collect()
+
+        by_time = sorted(out, key=lambda r: r.departed_at)
+        assert [r.usual_minutes for r in by_time] == [31.0, 31.0, 31.0]
+        assert [r.minutes_over_usual for r in by_time] == [-1.0, 0.0, 7.0]
+        assert [r.is_slow for r in by_time] == [False, False, True]
+        assert by_time[0].departure_hour_pacific == 6
+
+    def test_each_direction_is_its_own_leg(self, legs, loaded):
+        """Seattle to Bainbridge and back can have different usual times."""
+        out = crossing_delays(
+            legs(
+                (self.SEA, self.BAIN, datetime(2025, 1, 2, 14), 30.0, JAN[2]),
+                (self.BAIN, self.SEA, datetime(2025, 1, 2, 15), 40.0, JAN[2]),
+            ),
+            loaded(JAN[2], JAN[3]),
+            slow_after_minutes=5.0,
+        ).collect()
+        assert sorted(r.minutes_over_usual for r in out) == [0.0, 0.0]
+
+    def test_leaves_out_crossings_with_no_route_and_incomplete_days(self, legs, loaded):
+        no_route = legs((self.SEA, self.BAIN, datetime(2025, 1, 2, 14), 30.0, JAN[2]), route=None)
+        last_day = legs((self.SEA, self.BAIN, datetime(2025, 1, 3, 14), 30.0, JAN[3]))
+        assert crossing_delays(no_route, loaded(JAN[2], JAN[3]), 5.0).count() == 0
+        assert crossing_delays(last_day, loaded(JAN[2], JAN[3]), 5.0).count() == 0
