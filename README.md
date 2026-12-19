@@ -20,14 +20,17 @@ Databricks Free Edition.
 | `gold_route_daily` | How many sailings does each route run per day, with how many boats, and how long do they take? |
 | `gold_vessel_daily` | What did each ferry do each day: sailings, minutes under way, distance, usual route? |
 | `gold_crossing_delays` | Which crossings took longer than usual, on which routes, at what time of day? |
+| `gold_crossing_weather` | Does wind slow crossings down? Each crossing with the wind and rain when it left |
+| `gold_route_weather_daily` | Do storms cancel sailings? Each route day's sailings against a usual day, with its strongest gust |
 | `gold_data_quality_daily` | For each day loaded: how many rows came in, how many were kept, how many ferries reported? |
 
 A day is a WSF **service day**: from 3 a.m. to 3 a.m. Pacific time, so a
 1 a.m. sailing counts with the evening before, as in WSF's timetables. The
 daily tables hold complete service days only.
 
-The dashboard `Washington State Ferries 2025` reads these tables. It has five
-pages: the year at a glance, the routes, delays, the fleet, and data quality.
+The dashboard `Washington State Ferries 2025` reads these tables. It has six
+pages: the year at a glance, the routes, delays, weather, the fleet, and data
+quality.
 Its charts are written in `scripts/build_dashboard.py`, which generates the
 dashboard file: change a chart there, run it, and deploy.
 
@@ -58,6 +61,21 @@ From the 364 complete service days of 2025 (1 January to 30 December):
   then Bremerton and Fauntleroy (about 6.5%); Point Defiance least (1.7%).
   The afternoon rush is the worst time: 7.8% of 4 p.m. departures are slow,
   against 1 to 2% early in the morning. The season makes little difference.
+- **Wind matters only in storms, and only on open water.** Up to gusts of
+  40 knots the share of slow crossings barely moves (4.7% to 5.5%); above
+  40 knots it doubles, to 11.2%. Exposed crossings feel it: in gusts of
+  30 knots or more, 8.2% of Port Townsend crossings are slow against 2.7% in
+  calm weather, and 16% in the San Juan Islands against 9.5%. Sheltered
+  routes such as Bainbridge and Point Defiance show no effect.
+- **Storms cut sailings on a few routes, but never a whole day.** On days
+  with gusts of 40 knots or more, Fauntleroy / Vashon / Southworth ran 87% of
+  a usual day's sailings, Port Townsend / Coupeville 89% and Seattle /
+  Bremerton 92%; every other route ran 95% or more. No route went a whole
+  day without a sailing in 2025.
+  The storm of 15 December (gusts of 63 knots at Mukilteo) is one of the
+  worst days for slow crossings. The worst one, 1 March, was calm: half the
+  Point Defiance crossings were slow all day, which points to a problem on
+  that route, not the weather.
 - **The busiest days were late-summer Fridays**: 8 August, 29 August and
   19 September, with 476 sailings each. Friday is the busiest day of the
   week and Saturday the quietest, but the gap is small (433 against 407).
@@ -80,7 +98,8 @@ of missing data. The data quality page shows which.
 
 ```
 NOAA archive --> backfill job --> bronze --> silver --> gold --> dashboard
-                 (Python wheel)    |-- one pipeline, PySpark --|
+Open-Meteo   --> weather job  -->    |-- one pipeline, PySpark --|
+                 (Python wheel)
 ```
 
 1. **Bronze** (`bronze_ais_positions`). NOAA's daily AIS files for passenger
@@ -89,11 +108,16 @@ NOAA archive --> backfill job --> bronze --> silver --> gold --> dashboard
    The `bronze_ais_backfill` job loads it, one day at a time, and only when
    run by hand: the archive is history, so there is nothing to schedule.
    Days already loaded are skipped.
+
+   Next to it, `bronze_weather_hourly`: hourly wind, gusts, wind direction
+   and rain for each route, at the middle of its terminals, from the
+   Open-Meteo historical archive. The `bronze_weather_load` job loads a date
+   range in seconds and replaces it when run again.
 2. **Silver** (`silver_wsf_positions`). The positions of the 21 WSF ferries:
    typed, with AIS's "not available" values made NULL, without duplicates,
    inside Puget Sound, and without lone positions far off the ferry's track
    (see [Decisions](#decisions)). Next to it, the fleet, the terminals and
-   the routes, from three CSV files in Git.
+   the routes, from three CSV files in Git, and `silver_weather_hourly`.
 3. **Gold**. Positions become sailings in `transforms/trips.py`:
    1. Each position gets the nearest WSF terminal within 300 m, or none when
       the ferry is at sea.
@@ -107,7 +131,9 @@ NOAA archive --> backfill job --> bronze --> silver --> gold --> dashboard
 
    The daily tables are built from the sailings: per route, per ferry, and
    for data quality. `gold_crossing_delays` compares each crossing with the
-   usual (median) time of its leg.
+   usual (median) time of its leg; `gold_crossing_weather` adds the weather
+   of the hour it departed, and `gold_route_weather_daily` compares each
+   route day's sailings with days like it, next to the day's weather.
 
 Silver and gold are one Lakeflow declarative pipeline, `ferry_lakehouse_etl`,
 written in PySpark. Every rule is a plain function in
@@ -119,13 +145,18 @@ read, call the function and declare the checks.
 - The pipeline update fails when a position has no valid MMSI, no time or no
   ferry name; when a sailing starts and ends at the same terminal, takes no
   time, or would need more than 25 knots; when a route day has no sailings;
-  or when a ferry day has no ferry or no date.
+  or when a ferry day has no ferry or no date; or when a weather hour has
+  no route or time.
 - The reference files are checked when they are read: an MMSI that is not
   nine digits or is listed twice, a terminal outside Puget Sound, a route
   between unknown terminals or listed twice. Any of these stops the update.
+- The weather load fails when Open-Meteo answers in other units than asked
+  (knots, millimetres) or in another time zone than UTC, so a change on
+  their side cannot mix units or shift the hours.
 - Counted, not rejected: positions faster than 45 knots, sailings without a
   route (a ferry moving between routes or to the shipyard: 117 in 2025), and
-  days with fewer than 15 ferries reporting. They show in the pipeline's data
+  days with fewer than 15 ferries reporting, and crossings or route days
+  without weather. They show in the pipeline's data
   quality tab.
 - `gold_data_quality_daily` records, per day loaded, the rows in bronze, the
   fleet's rows, the positions kept and the ferries reporting.
@@ -134,7 +165,8 @@ read, call the function and declare the checks.
 
 | Part | Tool |
 |---|---|
-| Load | Python wheel job, `urllib`, `zstandard` |
+| Load | Python wheel jobs, `urllib`, `zstandard` |
+| Weather | Open-Meteo historical archive |
 | Bronze, silver, gold | Delta tables in Unity Catalog |
 | Silver and gold | Lakeflow declarative pipeline, PySpark, serverless |
 | Dashboard | AI/BI dashboard |
@@ -191,6 +223,13 @@ logged in to it, and [uv](https://docs.astral.sh/uv/).
    Then run it again with `dry_run=false`. A NOAA day is about 200 MB to
    download. Days already loaded are skipped; `replace_existing=true` loads
    them again instead.
+
+   Load the weather for the same range, plus one day (the last service day
+   ends the next morning). It takes about a minute:
+
+   ```bash
+   databricks bundle run -t dev bronze_weather_load --params bronze_schema=bronze,start_date=2025-01-01,end_date=2025-01-08
+   ```
 
 4. Build silver and gold:
 
@@ -361,6 +400,16 @@ Without it, validation fails with "run_as section must specify exactly one ident
   the data (WSDOT's schedule API serves current schedules only), so a ferry
   that left late but crossed in the usual time is not counted, and time lost
   at the dock is not measured.
+- **The weather is modelled, not measured.** Open-Meteo's archive is a
+  reanalysis on cells of about 25 km, so it gives the weather of the area,
+  not of the crossing: Fauntleroy and Bremerton fall in the same cell. Gusts
+  are the model's, and fog and visibility are not in it. The archive labels
+  an hour by its end (rain at 15:00 fell from 14:00 to 15:00), so a crossing
+  that left at 14:50 gets the row labelled 15:00.
+- **A day with fewer sailings is not always a cancelled one.** A day is
+  compared with the same weekday in the same quarter, but WSF's schedule
+  seasons do not start on quarter days, and a day when ferries stopped
+  reporting also has fewer sailings. The data quality page shows those days.
 - **A published dashboard can show earlier figures.** Databricks caches the
   query results; the refresh button reloads them.
 
@@ -371,6 +420,10 @@ AIS vessel traffic data from the
 also published on [Marine Cadastre](https://hub.marinecadastre.gov/pages/vesseltraffic):
 US government data in the public domain. The WSF terminals come from WSDOT's
 VesselWatch feed.
+
+Weather data by [Open-Meteo.com](https://open-meteo.com/), from its
+[historical weather API](https://open-meteo.com/en/docs/historical-weather-api),
+under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 The first version of this project, the notebooks and tables in
 `ferryfetch_test`, and what was wrong with them are described in

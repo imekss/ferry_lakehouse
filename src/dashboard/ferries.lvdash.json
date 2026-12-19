@@ -124,6 +124,64 @@
       ]
     },
     {
+      "name": "wx_gusts",
+      "displayName": "Slow crossings by gust at departure",
+      "queryLines": [
+        "SELECT\n",
+        "  CASE\n",
+        "    WHEN gust_kn < 10 THEN 'a. under 10 knots'\n",
+        "    WHEN gust_kn < 20 THEN 'b. 10 to 20'\n",
+        "    WHEN gust_kn < 30 THEN 'c. 20 to 30'\n",
+        "    WHEN gust_kn < 40 THEN 'd. 30 to 40'\n",
+        "    ELSE 'e. 40 knots or more'\n",
+        "  END AS gusts,\n",
+        "  count(*) AS crossings,\n",
+        "  round(100 * avg(CAST(is_slow AS INT)), 1) AS pct_slow\n",
+        "FROM gold_crossing_weather\n",
+        "WHERE gust_kn IS NOT NULL\n",
+        "GROUP BY 1"
+      ]
+    },
+    {
+      "name": "wx_route_slow",
+      "displayName": "Slow crossings per route, calm and windy",
+      "queryLines": [
+        "SELECT\n",
+        "  route,\n",
+        "  round(100 * avg(CASE WHEN gust_kn < 20 THEN CAST(is_slow AS INT) END), 1) AS pct_slow_calm,\n",
+        "  round(100 * avg(CASE WHEN gust_kn >= 30 THEN CAST(is_slow AS INT) END), 1) AS pct_slow_windy,\n",
+        "  count_if(gust_kn >= 30) AS windy_crossings\n",
+        "FROM gold_crossing_weather\n",
+        "GROUP BY route\n",
+        "ORDER BY pct_slow_windy - pct_slow_calm DESC"
+      ]
+    },
+    {
+      "name": "wx_route_sailings",
+      "displayName": "Sailings run per route, by the day's strongest gust",
+      "queryLines": [
+        "SELECT\n",
+        "  route,\n",
+        "  round(avg(CASE WHEN max_gust_kn < 30 THEN pct_of_usual END), 1) AS pct_calm,\n",
+        "  round(avg(CASE WHEN max_gust_kn >= 30 AND max_gust_kn < 40 THEN pct_of_usual END), 1) AS pct_windy,\n",
+        "  round(avg(CASE WHEN max_gust_kn >= 40 THEN pct_of_usual END), 1) AS pct_storm,\n",
+        "  count_if(max_gust_kn >= 40) AS storm_days\n",
+        "FROM gold_route_weather_daily\n",
+        "GROUP BY route\n",
+        "ORDER BY pct_storm NULLS LAST"
+      ]
+    },
+    {
+      "name": "wx_storm_days",
+      "displayName": "Stormiest route days",
+      "queryLines": [
+        "SELECT service_date, route, max_gust_kn, trips, usual_trips, pct_of_usual\n",
+        "FROM gold_route_weather_daily\n",
+        "WHERE max_gust_kn >= 40\n",
+        "ORDER BY max_gust_kn DESC, pct_of_usual"
+      ]
+    },
+    {
       "name": "quality",
       "displayName": "Data quality per loaded day",
       "queryLines": [
@@ -1373,6 +1431,686 @@
             "y": 18,
             "width": 6,
             "height": 8
+          }
+        }
+      ]
+    },
+    {
+      "name": "weather",
+      "displayName": "Weather",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layout": [
+        {
+          "widget": {
+            "name": "weather_intro",
+            "multilineTextboxSpec": {
+              "lines": [
+                "## Does the weather matter?\n",
+                "Hourly wind, gusts and rain for 2025 at the middle of each route, from the Open-Meteo historical archive (reanalysis, about 25 km cells; CC BY 4.0). Each crossing gets the hour it departed in, each route day the hours of its service day. A day's usual number of sailings is the median for that route on that weekday in that quarter. Fog is not in the archive."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 6,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "slow_by_gust",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "wx_gusts",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "name": "gusts",
+                      "expression": "`gusts`"
+                    },
+                    {
+                      "name": "sum(pct_slow)",
+                      "expression": "SUM(`pct_slow`)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "gusts",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Gusts at departure",
+                  "axis": {
+                    "title": "Gusts at departure"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(pct_slow)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Slow crossings (%)",
+                  "axis": {
+                    "title": "Slow crossings (%)"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Slow crossings by gust strength at departure (%)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 3,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "slow_by_route_wind",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "wx_route_slow",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "name": "route",
+                      "expression": "`route`"
+                    },
+                    {
+                      "name": "pct_slow_calm",
+                      "expression": "`pct_slow_calm`"
+                    },
+                    {
+                      "name": "pct_slow_windy",
+                      "expression": "`pct_slow_windy`"
+                    },
+                    {
+                      "name": "windy_crossings",
+                      "expression": "`windy_crossings`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "route",
+                    "displayName": "Route",
+                    "title": "Route",
+                    "type": "string",
+                    "order": 100000,
+                    "visible": true,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "string"
+                  },
+                  {
+                    "fieldName": "pct_slow_calm",
+                    "displayName": "Calm",
+                    "title": "Calm",
+                    "type": "float",
+                    "order": 100001,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0.0"
+                  },
+                  {
+                    "fieldName": "pct_slow_windy",
+                    "displayName": "Windy",
+                    "title": "Windy",
+                    "type": "float",
+                    "order": 100002,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0.0"
+                  },
+                  {
+                    "fieldName": "windy_crossings",
+                    "displayName": "Windy crossings",
+                    "title": "Windy crossings",
+                    "type": "integer",
+                    "order": 100003,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0"
+                  }
+                ]
+              },
+              "allowHTMLByDefault": false,
+              "condensed": true,
+              "invisibleColumns": [],
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "withRowNumber": false,
+              "frame": {
+                "showTitle": true,
+                "title": "Slow crossings (%) per route: gusts under 20 knots and 30 knots or more"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 3,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "sailings_by_gust",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "wx_route_sailings",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "name": "route",
+                      "expression": "`route`"
+                    },
+                    {
+                      "name": "pct_calm",
+                      "expression": "`pct_calm`"
+                    },
+                    {
+                      "name": "pct_windy",
+                      "expression": "`pct_windy`"
+                    },
+                    {
+                      "name": "pct_storm",
+                      "expression": "`pct_storm`"
+                    },
+                    {
+                      "name": "storm_days",
+                      "expression": "`storm_days`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "route",
+                    "displayName": "Route",
+                    "title": "Route",
+                    "type": "string",
+                    "order": 100000,
+                    "visible": true,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "string"
+                  },
+                  {
+                    "fieldName": "pct_calm",
+                    "displayName": "Under 30 kn",
+                    "title": "Under 30 kn",
+                    "type": "float",
+                    "order": 100001,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0.0"
+                  },
+                  {
+                    "fieldName": "pct_windy",
+                    "displayName": "30 to 40 kn",
+                    "title": "30 to 40 kn",
+                    "type": "float",
+                    "order": 100002,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0.0"
+                  },
+                  {
+                    "fieldName": "pct_storm",
+                    "displayName": "40 kn or more",
+                    "title": "40 kn or more",
+                    "type": "float",
+                    "order": 100003,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0.0"
+                  },
+                  {
+                    "fieldName": "storm_days",
+                    "displayName": "Days of 40 kn or more",
+                    "title": "Days of 40 kn or more",
+                    "type": "integer",
+                    "order": 100004,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0"
+                  }
+                ]
+              },
+              "allowHTMLByDefault": false,
+              "condensed": true,
+              "invisibleColumns": [],
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "withRowNumber": false,
+              "frame": {
+                "showTitle": true,
+                "title": "Sailings run, as % of a usual day, by the day's strongest gust"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 9,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "storm_days",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "wx_storm_days",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "name": "service_date",
+                      "expression": "`service_date`"
+                    },
+                    {
+                      "name": "route",
+                      "expression": "`route`"
+                    },
+                    {
+                      "name": "max_gust_kn",
+                      "expression": "`max_gust_kn`"
+                    },
+                    {
+                      "name": "trips",
+                      "expression": "`trips`"
+                    },
+                    {
+                      "name": "usual_trips",
+                      "expression": "`usual_trips`"
+                    },
+                    {
+                      "name": "pct_of_usual",
+                      "expression": "`pct_of_usual`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "version": 1,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "service_date",
+                    "displayName": "Service day",
+                    "title": "Service day",
+                    "type": "string",
+                    "order": 100000,
+                    "visible": true,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "string"
+                  },
+                  {
+                    "fieldName": "route",
+                    "displayName": "Route",
+                    "title": "Route",
+                    "type": "string",
+                    "order": 100001,
+                    "visible": true,
+                    "alignContent": "left",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "string"
+                  },
+                  {
+                    "fieldName": "max_gust_kn",
+                    "displayName": "Strongest gust (kn)",
+                    "title": "Strongest gust (kn)",
+                    "type": "float",
+                    "order": 100002,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0.0"
+                  },
+                  {
+                    "fieldName": "trips",
+                    "displayName": "Sailings",
+                    "title": "Sailings",
+                    "type": "integer",
+                    "order": 100003,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0"
+                  },
+                  {
+                    "fieldName": "usual_trips",
+                    "displayName": "Usual",
+                    "title": "Usual",
+                    "type": "float",
+                    "order": 100004,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0.0"
+                  },
+                  {
+                    "fieldName": "pct_of_usual",
+                    "displayName": "% of usual",
+                    "title": "% of usual",
+                    "type": "float",
+                    "order": 100005,
+                    "visible": true,
+                    "alignContent": "right",
+                    "allowHTML": false,
+                    "allowSearch": false,
+                    "booleanValues": [
+                      "false",
+                      "true"
+                    ],
+                    "highlightLinks": false,
+                    "imageHeight": "",
+                    "imageWidth": "",
+                    "imageTitleTemplate": "{{ @ }}",
+                    "imageUrlTemplate": "{{ @ }}",
+                    "linkOpenInNewTab": true,
+                    "linkTextTemplate": "{{ @ }}",
+                    "linkTitleTemplate": "{{ @ }}",
+                    "linkUrlTemplate": "{{ @ }}",
+                    "preserveWhitespace": false,
+                    "useMonospaceFont": false,
+                    "displayAs": "number",
+                    "numberFormat": "0,0.0"
+                  }
+                ]
+              },
+              "allowHTMLByDefault": false,
+              "condensed": true,
+              "invisibleColumns": [],
+              "itemsPerPage": 25,
+              "paginationSize": "default",
+              "withRowNumber": false,
+              "frame": {
+                "showTitle": true,
+                "title": "The stormiest days: gusts of 40 knots or more"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 15,
+            "width": 6,
+            "height": 9
           }
         }
       ]

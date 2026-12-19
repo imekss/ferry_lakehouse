@@ -145,6 +145,64 @@ ORDER BY pct_slow DESC
 """,
     ),
     (
+        "wx_gusts",
+        "Slow crossings by gust at departure",
+        """
+SELECT
+  CASE
+    WHEN gust_kn < 10 THEN 'a. under 10 knots'
+    WHEN gust_kn < 20 THEN 'b. 10 to 20'
+    WHEN gust_kn < 30 THEN 'c. 20 to 30'
+    WHEN gust_kn < 40 THEN 'd. 30 to 40'
+    ELSE 'e. 40 knots or more'
+  END AS gusts,
+  count(*) AS crossings,
+  round(100 * avg(CAST(is_slow AS INT)), 1) AS pct_slow
+FROM gold_crossing_weather
+WHERE gust_kn IS NOT NULL
+GROUP BY 1
+""",
+    ),
+    (
+        "wx_route_slow",
+        "Slow crossings per route, calm and windy",
+        """
+SELECT
+  route,
+  round(100 * avg(CASE WHEN gust_kn < 20 THEN CAST(is_slow AS INT) END), 1) AS pct_slow_calm,
+  round(100 * avg(CASE WHEN gust_kn >= 30 THEN CAST(is_slow AS INT) END), 1) AS pct_slow_windy,
+  count_if(gust_kn >= 30) AS windy_crossings
+FROM gold_crossing_weather
+GROUP BY route
+ORDER BY pct_slow_windy - pct_slow_calm DESC
+""",
+    ),
+    (
+        "wx_route_sailings",
+        "Sailings run per route, by the day's strongest gust",
+        """
+SELECT
+  route,
+  round(avg(CASE WHEN max_gust_kn < 30 THEN pct_of_usual END), 1) AS pct_calm,
+  round(avg(CASE WHEN max_gust_kn >= 30 AND max_gust_kn < 40 THEN pct_of_usual END), 1) AS pct_windy,
+  round(avg(CASE WHEN max_gust_kn >= 40 THEN pct_of_usual END), 1) AS pct_storm,
+  count_if(max_gust_kn >= 40) AS storm_days
+FROM gold_route_weather_daily
+GROUP BY route
+ORDER BY pct_storm NULLS LAST
+""",
+    ),
+    (
+        "wx_storm_days",
+        "Stormiest route days",
+        """
+SELECT service_date, route, max_gust_kn, trips, usual_trips, pct_of_usual
+FROM gold_route_weather_daily
+WHERE max_gust_kn >= 40
+ORDER BY max_gust_kn DESC, pct_of_usual
+""",
+    ),
+    (
         "quality",
         "Data quality per loaded day",
         """
@@ -484,6 +542,91 @@ delays_page = [
     ),
 ]
 
+weather_page = [
+    at(
+        text(
+            "weather_intro",
+            "## Does the weather matter?",
+            "Hourly wind, gusts and rain for 2025 at the middle of each route, from the Open-Meteo historical "
+            "archive (reanalysis, about 25 km cells; CC BY 4.0). Each crossing gets the hour it departed in, each "
+            "route day the hours of its service day. A day's usual number of sailings is the median for that route "
+            "on that weekday in that quarter. Fog is not in the archive.",
+        ),
+        0,
+        0,
+        6,
+        2,
+    ),
+    at(
+        chart(
+            "slow_by_gust",
+            "Slow crossings by gust strength at departure (%)",
+            "wx_gusts",
+            "bar",
+            ("gusts", "`gusts`", "categorical", "Gusts at departure"),
+            ("sum(pct_slow)", "SUM(`pct_slow`)", "quantitative", "Slow crossings (%)"),
+        ),
+        0,
+        2,
+        3,
+        7,
+    ),
+    at(
+        table(
+            "slow_by_route_wind",
+            "Slow crossings (%) per route: gusts under 20 knots and 30 knots or more",
+            "wx_route_slow",
+            [
+                ("route", "Route", "string"),
+                ("pct_slow_calm", "Calm", "float"),
+                ("pct_slow_windy", "Windy", "float"),
+                ("windy_crossings", "Windy crossings", "integer"),
+            ],
+        ),
+        3,
+        2,
+        3,
+        7,
+    ),
+    at(
+        table(
+            "sailings_by_gust",
+            "Sailings run, as % of a usual day, by the day's strongest gust",
+            "wx_route_sailings",
+            [
+                ("route", "Route", "string"),
+                ("pct_calm", "Under 30 kn", "float"),
+                ("pct_windy", "30 to 40 kn", "float"),
+                ("pct_storm", "40 kn or more", "float"),
+                ("storm_days", "Days of 40 kn or more", "integer"),
+            ],
+        ),
+        0,
+        9,
+        6,
+        6,
+    ),
+    at(
+        table(
+            "storm_days",
+            "The stormiest days: gusts of 40 knots or more",
+            "wx_storm_days",
+            [
+                ("service_date", "Service day", "string"),
+                ("route", "Route", "string"),
+                ("max_gust_kn", "Strongest gust (kn)", "float"),
+                ("trips", "Sailings", "integer"),
+                ("usual_trips", "Usual", "float"),
+                ("pct_of_usual", "% of usual", "float"),
+            ],
+        ),
+        0,
+        15,
+        6,
+        9,
+    ),
+]
+
 fleet_page = [
     at(
         chart(
@@ -619,6 +762,7 @@ dashboard = {
         {"name": "overview", "displayName": "2025 at a glance", "pageType": "PAGE_TYPE_CANVAS", "layout": overview},
         {"name": "routes", "displayName": "Routes", "pageType": "PAGE_TYPE_CANVAS", "layout": routes_page},
         {"name": "delays", "displayName": "Delays", "pageType": "PAGE_TYPE_CANVAS", "layout": delays_page},
+        {"name": "weather", "displayName": "Weather", "pageType": "PAGE_TYPE_CANVAS", "layout": weather_page},
         {"name": "fleet", "displayName": "Fleet", "pageType": "PAGE_TYPE_CANVAS", "layout": fleet_page},
         {"name": "quality", "displayName": "Data quality", "pageType": "PAGE_TYPE_CANVAS", "layout": quality_page},
     ],

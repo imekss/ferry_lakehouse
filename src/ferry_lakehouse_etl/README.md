@@ -28,10 +28,13 @@ Current datasets:
 | `2_silver/silver_wsf_terminals.py` | `silver_wsf_terminals` | `reference.load_wsf_terminals` |
 | `2_silver/silver_wsf_routes.py` | `silver_wsf_routes` | `reference.load_wsf_routes` |
 | `2_silver/silver_wsf_positions.py` | `silver_wsf_positions` | `transforms.silver.wsf_positions` |
+| `2_silver/silver_weather_hourly.py` | `silver_weather_hourly` | `transforms.weather.weather_hourly` |
 | `3_gold/gold_ferry_trips.py` | `gold_ferry_trips` | `transforms.trips.ferry_trips` |
 | `3_gold/gold_route_daily.py` | `gold_route_daily` | `transforms.marts.route_daily` |
 | `3_gold/gold_vessel_daily.py` | `gold_vessel_daily` | `transforms.marts.vessel_daily` |
 | `3_gold/gold_crossing_delays.py` | `gold_crossing_delays` | `transforms.marts.crossing_delays` |
+| `3_gold/gold_crossing_weather.py` | `gold_crossing_weather` | `transforms.weather.crossing_weather` |
+| `3_gold/gold_route_weather_daily.py` | `gold_route_weather_daily` | `transforms.weather.route_weather_daily` |
 | `3_gold/gold_data_quality_daily.py` | `gold_data_quality_daily` | `transforms.marts.data_quality_daily` |
 
 ## Writing a transformation
