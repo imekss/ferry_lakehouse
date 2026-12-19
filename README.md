@@ -22,15 +22,16 @@ Databricks Free Edition.
 | `gold_crossing_delays` | Which crossings took longer than usual, on which routes, at what time of day? |
 | `gold_crossing_weather` | Does wind slow crossings down? Each crossing with the wind and rain when it left |
 | `gold_route_weather_daily` | Do storms cancel sailings? Each route day's sailings against a usual day, with its strongest gust |
+| `ml_crossing_predictions` | Can a crossing's time, and the chance it is slow, be predicted when the ferry leaves? |
 | `gold_data_quality_daily` | For each day loaded: how many rows came in, how many were kept, how many ferries reported? |
 
 A day is a WSF **service day**: from 3 a.m. to 3 a.m. Pacific time, so a
 1 a.m. sailing counts with the evening before, as in WSF's timetables. The
 daily tables hold complete service days only.
 
-The dashboard `Washington State Ferries 2025` reads these tables. It has six
-pages: the year at a glance, the routes, delays, weather, the fleet, and data
-quality.
+The dashboard `Washington State Ferries 2025` reads these tables. It has seven
+pages: the year at a glance, the routes, delays, weather, predictions, the
+fleet, and data quality.
 Its charts are written in `scripts/build_dashboard.py`, which generates the
 dashboard file: change a chart there, run it, and deploy.
 
@@ -76,6 +77,20 @@ From the 364 complete service days of 2025 (1 January to 30 December):
   worst days for slow crossings. The worst one, 1 March, was calm: half the
   Point Defiance crossings were slow all day, which points to a problem on
   that route, not the weather.
+- **A crossing's time can be predicted a little better than "the usual",
+  and a slow crossing can be seen coming.** Trained on January to September
+  and tested on October to December, a model cuts the average error from
+  1.67 to 1.50 minutes. The tenth of crossings it rates riskiest were slow
+  26% of the time, against 5% overall, and its risks match what happened.
+  The gain is largest in the San Juan Islands (2.95 to 2.35 minutes) and
+  nil on Bremerton.
+- **What gives a slow crossing away is the leg and the boat, not the
+  weather.** After the leg, the ferry matters most: against the usual time
+  of the legs it sails, Tillikum, the oldest boat in the fleet, was slow on
+  25% of its crossings in October to December; most ferries on 2 to 5%.
+  Then come the hour and how the ferry's previous crossing went. The weather
+  adds almost nothing to the model: storms are too rare to matter on
+  average.
 - **The busiest days were late-summer Fridays**: 8 August, 29 August and
   19 September, with 476 sailings each. Friday is the busiest day of the
   week and Saturday the quietest, but the gap is small (433 against 407).
@@ -100,6 +115,8 @@ of missing data. The data quality page shows which.
 NOAA archive --> backfill job --> bronze --> silver --> gold --> dashboard
 Open-Meteo   --> weather job  -->    |-- one pipeline, PySpark --|
                  (Python wheel)
+
+gold --> model job (scikit-learn, MLflow) --> predictions in gold --> dashboard
 ```
 
 1. **Bronze** (`bronze_ais_positions`). NOAA's daily AIS files for passenger
@@ -135,6 +152,17 @@ Open-Meteo   --> weather job  -->    |-- one pipeline, PySpark --|
    of the hour it departed, and `gold_route_weather_daily` compares each
    route day's sailings with days like it, next to the day's weather.
 
+4. **Predictions** (`ml_crossing_predictions`, `ml_crossing_model_report`).
+   The `crossing_model` job reads `gold_crossing_weather` into pandas
+   (150,000 rows), trains two gradient-boosted tree models with scikit-learn
+   on the months before 1 October, and predicts the months after: the
+   crossing time, and the chance of a slow crossing. Each crossing has what is
+   known when it leaves: the leg, the ferry, the hour, the weekday, the
+   weather, and the ferry's previous crossing that day. The usual time it is
+   compared with is the leg's median in the training months only. Each run
+   is logged to an MLflow experiment with its scores and both models. The
+   code is in `src/ferry_lakehouse/ml/`.
+
 Silver and gold are one Lakeflow declarative pipeline, `ferry_lakehouse_etl`,
 written in PySpark. Every rule is a plain function in
 `src/ferry_lakehouse/transforms/`, tested on a laptop; the pipeline files only
@@ -169,6 +197,7 @@ read, call the function and declare the checks.
 | Weather | Open-Meteo historical archive |
 | Bronze, silver, gold | Delta tables in Unity Catalog |
 | Silver and gold | Lakeflow declarative pipeline, PySpark, serverless |
+| Predictions | scikit-learn, MLflow |
 | Dashboard | AI/BI dashboard |
 | Deployment | Databricks Asset Bundle, targets `dev` and `prod` |
 | Tests and CI | pytest with local Spark, ruff, GitHub Actions |
@@ -177,10 +206,11 @@ read, call the function and declare the checks.
 
 ```
 databricks.yml                 the bundle: variables and the two targets
-resources/                     schemas, the backfill job, the pipeline, the dashboard
+resources/                     schemas, the load jobs, the pipeline, the model job, the dashboard
 src/ferry_lakehouse/
   config/settings.py           table names, the load settings, the geography
-  ingest/, jobs/load_noaa.py   download NOAA days and load them into bronze
+  ingest/, jobs/               load NOAA days and the weather into bronze; train the model
+  ml/                          the crossing-time models
   transforms/                  bronze, silver, geo, trips, marts: every rule
   reference/                   wsf_vessels.csv, wsf_terminals.csv, wsf_routes.csv
 src/ferry_lakehouse_etl/       the pipeline: one thin file per table
@@ -237,6 +267,12 @@ logged in to it, and [uv](https://docs.astral.sh/uv/).
    databricks bundle run -t dev ferry_lakehouse_etl
    ```
 
+5. Train the crossing models (about a minute):
+
+   ```bash
+   databricks bundle run -t dev crossing_model
+   ```
+
 The tables appear in `ferrylakehouse.dev_<your user>_silver` and `_gold`, and
 the dashboard under your name.
 
@@ -289,7 +325,8 @@ that folder.
 
 A deploy updates the job, the pipeline, the dashboard and the silver and gold
 schemas. It runs nothing. To rebuild prod's tables, run the workflow by hand
-(Actions → CI → Run workflow, on `main`) with **refresh_prod** ticked.
+(Actions → CI → Run workflow, on `main`) with **refresh_prod** ticked: it
+runs the pipeline, then trains the crossing models on the new gold.
 
 GitHub logs in with the service principal's OAuth secret, an environment
 secret of `production`. Only `main` can deploy to that environment, so no
@@ -410,6 +447,10 @@ Without it, validation fails with "run_as section must specify exactly one ident
   compared with the same weekday in the same quarter, but WSF's schedule
   seasons do not start on quarter days, and a day when ferries stopped
   reporting also has fewer sailings. The data quality page shows those days.
+- **The models are judged on one autumn.** They are trained on January to
+  September 2025 and tested on October to December once; another year, or
+  another split, would give somewhat different scores. A ferry or leg never
+  seen in training gets a prediction without its own effect.
 - **A published dashboard can show earlier figures.** Databricks caches the
   query results; the refresh button reloads them.
 

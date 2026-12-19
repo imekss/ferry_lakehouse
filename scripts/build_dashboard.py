@@ -203,6 +203,75 @@ ORDER BY max_gust_kn DESC, pct_of_usual
 """,
     ),
     (
+        "ml_scores",
+        "Model scores on the test months",
+        """
+SELECT
+  max(CASE WHEN name = 'mae_baseline' THEN value END) AS mae_baseline,
+  max(CASE WHEN name = 'mae_model' THEN value END) AS mae_model,
+  max(CASE WHEN name = 'slow_rate' THEN 100 * value END) AS pct_slow,
+  max(CASE WHEN name = 'slow_rate_riskiest_tenth' THEN 100 * value END) AS pct_slow_riskiest,
+  max(CASE WHEN name = 'auc' THEN value END) AS auc
+FROM ml_crossing_model_report
+WHERE section = 'score'
+""",
+    ),
+    (
+        "ml_calibration",
+        "Predicted against actual slow crossings, by risk",
+        """
+WITH ranked AS (
+  SELECT slow_probability, is_slow, ntile(10) OVER (ORDER BY slow_probability) AS risk_tenth
+  FROM ml_crossing_predictions
+)
+SELECT risk_tenth, 'Predicted' AS series, round(100 * avg(slow_probability), 1) AS pct_slow
+FROM ranked
+GROUP BY risk_tenth
+UNION ALL
+SELECT risk_tenth, 'Actual', round(100 * avg(CAST(is_slow AS INT)), 1)
+FROM ranked
+GROUP BY risk_tenth
+""",
+    ),
+    (
+        "ml_features",
+        "What the slow-crossing model relies on",
+        """
+SELECT name AS feature, round(value, 3) AS auc_drop
+FROM ml_crossing_model_report
+WHERE section = 'feature' AND value > 0
+""",
+    ),
+    (
+        "ml_routes",
+        "Average error per route, usual time against model",
+        """
+SELECT
+  route,
+  count(*) AS crossings,
+  round(avg(abs(duration_minutes - baseline_minutes)), 2) AS error_usual,
+  round(avg(abs(duration_minutes - predicted_minutes)), 2) AS error_model
+FROM ml_crossing_predictions
+GROUP BY route
+ORDER BY error_usual DESC
+""",
+    ),
+    (
+        "ml_ferries",
+        "Ferries against the usual time of the legs they sail",
+        """
+SELECT
+  vessel_name,
+  count(*) AS crossings,
+  round(avg(duration_minutes - baseline_minutes), 2) AS avg_minutes_over,
+  round(100 * avg(CAST(is_slow AS INT)), 1) AS pct_slow
+FROM ml_crossing_predictions
+GROUP BY vessel_name
+HAVING count(*) >= 300
+ORDER BY avg_minutes_over DESC
+""",
+    ),
+    (
         "quality",
         "Data quality per loaded day",
         """
@@ -627,6 +696,97 @@ weather_page = [
     ),
 ]
 
+predictions_page = [
+    at(
+        text(
+            "ml_intro",
+            "## Can a crossing's time be predicted when the ferry leaves?",
+            "Two models, trained on January to September 2025 and tested on October to December, which they never "
+            "saw: one predicts the crossing time, the other the chance of a slow crossing (5 minutes or more over the "
+            "usual time of its leg). They know what is known at departure: the leg, the ferry, the hour and weekday, "
+            "the weather, and the ferry's previous crossing that day. The usual time is the leg's median in the "
+            "training months.",
+        ),
+        0,
+        0,
+        6,
+        2,
+    ),
+    at(counter("ml_mae_usual", "Average error of the usual time (min)", "mae_baseline", "ml_scores"), 0, 2, 2, 3),
+    at(counter("ml_mae_model", "Average error of the model (min)", "mae_model", "ml_scores"), 2, 2, 2, 3),
+    at(
+        counter("ml_riskiest", "Slow crossings in the riskiest tenth (%)", "pct_slow_riskiest", "ml_scores"),
+        4,
+        2,
+        2,
+        3,
+    ),
+    at(
+        chart(
+            "ml_calibration",
+            "Slow crossings (%) by predicted risk, from the safest tenth to the riskiest",
+            "ml_calibration",
+            "line",
+            ("risk_tenth", "`risk_tenth`", "quantitative", "Tenth of crossings by predicted risk"),
+            ("sum(pct_slow)", "SUM(`pct_slow`)", "quantitative", "Slow crossings (%)"),
+            ("series", "`series`", "categorical", "Series"),
+        ),
+        0,
+        5,
+        3,
+        7,
+    ),
+    at(
+        chart(
+            "ml_features",
+            "What the risk model relies on (drop in AUC without it)",
+            "ml_features",
+            "bar",
+            ("sum(auc_drop)", "SUM(`auc_drop`)", "quantitative", "Drop in AUC"),
+            ("feature", "`feature`", "categorical", "Feature"),
+            sort_by="x-reversed",
+        ),
+        3,
+        5,
+        3,
+        7,
+    ),
+    at(
+        table(
+            "ml_routes",
+            "Average error per route (minutes): usual time against model",
+            "ml_routes",
+            [
+                ("route", "Route", "string"),
+                ("crossings", "Crossings", "integer"),
+                ("error_usual", "Usual time", "float"),
+                ("error_model", "Model", "float"),
+            ],
+        ),
+        0,
+        12,
+        3,
+        7,
+    ),
+    at(
+        table(
+            "ml_ferries",
+            "Ferries: minutes over the usual time of the legs they sail, October to December",
+            "ml_ferries",
+            [
+                ("vessel_name", "Ferry", "string"),
+                ("crossings", "Crossings", "integer"),
+                ("avg_minutes_over", "Minutes over", "float"),
+                ("pct_slow", "Slow (%)", "float"),
+            ],
+        ),
+        3,
+        12,
+        3,
+        7,
+    ),
+]
+
 fleet_page = [
     at(
         chart(
@@ -763,6 +923,12 @@ dashboard = {
         {"name": "routes", "displayName": "Routes", "pageType": "PAGE_TYPE_CANVAS", "layout": routes_page},
         {"name": "delays", "displayName": "Delays", "pageType": "PAGE_TYPE_CANVAS", "layout": delays_page},
         {"name": "weather", "displayName": "Weather", "pageType": "PAGE_TYPE_CANVAS", "layout": weather_page},
+        {
+            "name": "predictions",
+            "displayName": "Predictions",
+            "pageType": "PAGE_TYPE_CANVAS",
+            "layout": predictions_page,
+        },
         {"name": "fleet", "displayName": "Fleet", "pageType": "PAGE_TYPE_CANVAS", "layout": fleet_page},
         {"name": "quality", "displayName": "Data quality", "pageType": "PAGE_TYPE_CANVAS", "layout": quality_page},
     ],
