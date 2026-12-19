@@ -1,11 +1,12 @@
 # CI and CD: every pull request and every push to main.
 #
 #   quality          lint, format, offline tests (pure Python + local PySpark), wheel build
-#   bundle-validate  pull requests: `databricks bundle validate` for dev and prod
-#   deploy-prod      pushes to main: deploy prod, once `quality` has passed
+#   deploy-prod      pushes to main: validate and deploy prod, once `quality` has passed
 #
-# The two Databricks jobs log in as the prod service principal without a
-# stored secret, and are skipped until it is set up (see README "Deploying prod").
+# deploy-prod logs in as the prod service principal with an OAuth secret kept
+# in the `production` environment, which only main can use. Pull requests,
+# forks included, never see it. Skipped until it is set up (see README
+# "Deploying prod").
 #
 # Third-party actions are pinned to a commit SHA (version in the comment), so a
 # moved or compromised tag can't change what runs here.
@@ -74,39 +75,6 @@ jobs:
           uv build --wheel
           uv run --no-project python -m zipfile -l dist/*.whl | grep -q "ferry_lakehouse/transforms/trips.py"
 
-  bundle-validate:
-    name: Databricks bundle validate
-    needs: quality
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    # Keyless auth: GitHub's OIDC token is exchanged for a Databricks token for
-    # the prod service principal, through a federation policy that trusts this
-    # repository's pull requests. No long-lived secret is stored in GitHub.
-    # On main, deploy-prod validates before it deploys.
-    if: github.event_name == 'pull_request' && vars.DATABRICKS_HOST != '' && vars.DATABRICKS_CLIENT_ID != ''
-    permissions:
-      contents: read
-      id-token: write
-    env:
-      DATABRICKS_AUTH_TYPE: github-oidc
-      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
-      DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID }}
-      BUNDLE_VAR_prod_service_principal: ${{ vars.DATABRICKS_CLIENT_ID }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false # no step pushes, so the token is not kept on disk
-
-      - uses: databricks/setup-cli@9625fdde9ba2607df0087e0d3ec7449198bf2180 # v1.23.0
-
-      # Resolves variables and checks resource definitions against the
-      # workspace. Deploys nothing, touches no tables.
-      - name: Validate dev target
-        run: databricks bundle validate -t dev
-
-      - name: Validate prod target
-        run: databricks bundle validate -t prod
-
   deploy-prod:
     name: Deploy prod
     needs: quality
@@ -115,21 +83,18 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
       vars.DATABRICKS_HOST != '' && vars.DATABRICKS_CLIENT_ID != ''
-    # The environment's name is in the OIDC token, and the service principal's
-    # federation policy trusts only this environment. Restrict the environment
-    # to the main branch in the repository settings.
+    # The service principal's secret is an environment secret of `production`,
+    # and the environment only accepts deployments from main.
     environment: production
     # One deploy at a time, and never cancelled halfway.
     concurrency:
       group: deploy-prod
       cancel-in-progress: false
-    permissions:
-      contents: read
-      id-token: write
     env:
-      DATABRICKS_AUTH_TYPE: github-oidc
+      DATABRICKS_AUTH_TYPE: oauth-m2m
       DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
       DATABRICKS_CLIENT_ID: ${{ vars.DATABRICKS_CLIENT_ID }}
+      DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
       BUNDLE_VAR_prod_service_principal: ${{ vars.DATABRICKS_CLIENT_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

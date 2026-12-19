@@ -225,79 +225,61 @@ uv run --no-default-groups --group integration pytest tests/integration
 | Job | When | Steps |
 |---|---|---|
 | **Lint, test, build** | always | `uv sync --locked`, ruff, pytest, build the wheel and check its contents |
-| **Databricks bundle validate** | pull requests | `databricks bundle validate` for dev and prod. Deploys nothing. |
 | **Deploy prod** | pushes to `main`, after the tests pass | `databricks bundle validate -t prod`, then `databricks bundle deploy -t prod` |
 
-Actions are pinned to commit SHAs. The two Databricks jobs are skipped until
-the setup below is done.
+Actions are pinned to commit SHAs. Pull requests are checked without any
+Databricks login, so a pull request, from a fork or not, cannot reach the
+workspace.
 
 ### Deploying prod
 
-Prod belongs to a **service principal**, not to a person. GitHub Actions
-deploys it as the service principal, the job and the pipeline run as it, and
-its files live in the service principal's workspace folder. A deploy of prod
-from a laptop is refused: your user cannot write to that folder.
+Prod belongs to a **service principal**, `ferry-lakehouse-prod`, not to a
+person. GitHub Actions deploys it as the service principal, the job and the
+pipeline run as it, and its files live in the service principal's workspace
+folder. A deploy of prod from a laptop is refused: your user cannot write to
+that folder.
 
 A deploy updates the job, the pipeline, the dashboard and the silver and gold
 schemas. It runs nothing. To rebuild prod's tables, run the workflow by hand
 (Actions → CI → Run workflow, on `main`) with **refresh_prod** ticked.
 
-GitHub logs in to Databricks with its own short-lived **OIDC** token: no
-Databricks secret is stored in GitHub.
+GitHub logs in with the service principal's OAuth secret, an environment
+secret of `production`. Only `main` can deploy to that environment, so no
+other branch and no pull request can read the secret. (Databricks Free Edition
+has no account console, so the keyless login through a federation policy is
+not available there.)
 
 ### One-time setup
 
-1. **Service principal.** In the account console, add a service principal and
-   give it access to the workspace. Note its **application ID** (a UUID) and
-   its numeric **ID**.
+1. **Service principal**, in the workspace (Settings → Identity and access →
+   Service principals): add one and note its **application ID**.
 
-2. **Federation policies.** As an account admin, let GitHub log in as the
-   service principal. One policy for the deploy job (it runs in the
-   `production` environment), one for the checks on pull requests:
-
-    ```bash
-    databricks account service-principal-federation-policy create <numeric-id> --json '{"oidc_policy": {"issuer": "https://token.actions.githubusercontent.com", "subject": "repo:imekss@64268667/ferry_lakehouse@1327921172:environment:production"}}'
-    ```
-
-    ```bash
-    databricks account service-principal-federation-policy create <numeric-id> --json '{"oidc_policy": {"issuer": "https://token.actions.githubusercontent.com", "subject": "repo:imekss@64268667/ferry_lakehouse@1327921172:pull_request"}}'
-    ```
-
-   The subject must match GitHub's token exactly. This repository uses
-   GitHub's immutable format, with the owner and repository IDs; the repo's
-   OIDC settings give it (`gh api repos/imekss/ferry_lakehouse/actions/oidc/customization/sub`).
-   With no `audiences`, Databricks expects the account ID, which is what the
-   CLI sends.
-
-   The pull-request policy lets any workflow on a pull request act as the
-   service principal. That is fine while only you can push to this
-   repository; drop that policy, and the PR check with it, before giving
-   anyone else write access.
-
-3. **Unity Catalog grants**, as the catalog owner, in the SQL editor:
+2. **Unity Catalog grants**, as the catalog owner, in the SQL editor:
 
     ```sql
     GRANT USE CATALOG, CREATE SCHEMA ON CATALOG ferrylakehouse TO `<application-id>`;
     GRANT USE SCHEMA, SELECT ON SCHEMA ferrylakehouse.bronze TO `<application-id>`;
     ```
 
-   That is enough for the pipeline. Prod's backfill job also needs
-   `MODIFY, CREATE VOLUME, READ VOLUME, WRITE VOLUME` on the bronze schema to
-   load new days; leave them out and prod can only read bronze. The service
-   principal creates and owns the `silver` and `gold` schemas, and the bundle
-   lets everyone in the account read them.
+   Prod only reads bronze; it cannot change it. The service principal creates
+   and owns the `silver` and `gold` schemas, and the bundle lets everyone in
+   the account read them. It also needs **Can use** on the SQL warehouse
+   (Serverless Starter Warehouse), to which the dashboard is attached.
 
-   The service principal also needs **Can use** on the SQL warehouse
-   (Serverless Starter Warehouse): the deploy finds it by name and attaches
-   the dashboard to it.
+3. **OAuth secret.** On the service principal's page, under **Secrets**,
+   generate a secret. It is shown once.
 
-4. **GitHub.** In Settings → Environments, create `production` and limit its
-   deployment branches to `main`. In Settings → Secrets and variables →
-   Actions → **Variables**, add `DATABRICKS_HOST` (the workspace URL) and
+4. **GitHub.** In Settings → Environments, create `production`, limit its
+   deployment branches to `main`, and add the environment secret
+   `DATABRICKS_CLIENT_SECRET`. In Settings → Secrets and variables → Actions →
+   **Variables**, add `DATABRICKS_HOST` (the workspace URL) and
    `DATABRICKS_CLIENT_ID` (the application ID).
 
 5. **First deploy.** Run the workflow by hand on `main` with **refresh_prod**
    ticked: it creates the schemas, deploys, and builds the tables.
+
+The secret expires: Databricks sets a lifetime when it is generated. Generate
+a new one and replace the GitHub secret before then.
 
 To validate prod from a laptop, pass the service principal:
 `databricks bundle validate -t prod --var prod_service_principal=<application-id>`.
