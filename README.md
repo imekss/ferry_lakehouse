@@ -485,3 +485,9 @@ The first version of this project, the notebooks and tables in
 ## AI assistance
 
 Built with Claude Code as a coding assistant, one pull request per change.
+
+## License
+
+The code is under the [MIT License](LICENSE). The data keeps its own terms:
+NOAA's AIS data is in the public domain, and Open-Meteo's weather data is
+under CC BY 4.0 (see [Data source](#data-source)).

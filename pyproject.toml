@@ -2,6 +2,8 @@
 name = "ferry_lakehouse"
 version = "0.0.1"
 authors = [{ name = "imekss" }]
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.12,<3.13"  # matches serverless environment version 4
 dependencies = [
     # Any dependencies for jobs and pipelines in this project can be added here
